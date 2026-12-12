@@ -1,0 +1,55 @@
+# HACKSTAGE 2026 local infrastructure.
+#   docker compose up -d db                       -> PostgreSQL 16 only
+#   docker compose --profile ugc-ffmpeg up -d     -> PostgreSQL + UGC FFmpeg worker
+# The host port defaults to 5433 so it does not collide with a native PostgreSQL on 5432.
+# Matching URL: postgresql://hackstage:hackstage@127.0.0.1:5433/hackstage_2026
+# Schema is applied by `npm run db:migrate` (single migration path, tracked in schema_migrations).
+
+name: hackstage-2026
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: hackstage-2026-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: hackstage_2026
+      POSTGRES_USER: ${POSTGRES_USER:-hackstage}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hackstage}
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C.UTF-8"
+      TZ: Europe/Bucharest
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - hackstage_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
+  ugc-ffmpeg:
+    profiles: ["ugc-ffmpeg"]
+    build:
+      context: ./workers/ugc-ffmpeg
+    container_name: hackstage-2026-ugc-ffmpeg
+    restart: unless-stopped
+    environment:
+      UGC_WORKER_PORT: ${UGC_WORKER_PORT:-4100}
+      UGC_WORKER_SECRET: ${UGC_WORKER_SECRET:?UGC_WORKER_SECRET must be set for the ugc-ffmpeg profile}
+      NODE_ENV: production
+    ports:
+      - "127.0.0.1:${UGC_WORKER_PORT:-4100}:${UGC_WORKER_PORT:-4100}"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:$${UGC_WORKER_PORT}/healthz || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+
+volumes:
+  hackstage_pgdata:

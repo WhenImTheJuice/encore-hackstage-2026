@@ -1,0 +1,18 @@
+{
+  "$comment": "Manifest pentru ingestia pieselor audio reale (cu voce sau instrumentale) furnizate de organizator (Art. 9.1) ori sub licență deschisă verificată (CC0 / CC BY 4.0). Adăugați obiecte în vectorul 'tracks' după modelul din '_example' și rulați: npm run ingest:real-audio",
+  "_example": {
+    "file": "01-exemplu-voce-rnb-ro.mp3",
+    "stageName": "Nume Scenă Fictiv sau Artist cu Acord",
+    "title": "Titlu Piesă Originală",
+    "sourceKind": "demo",
+    "source": "Pachet audio furnizat de organizator HACKSTAGE 2026 (Art. 9.1)",
+    "license": "Organizer Demo License (Art. 9.1)",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "Interpret și producător cu drepturi declarate pentru demonstrația HACKSTAGE 2026",
+    "bio": "Descriere opțională (max 500 caractere, nu este trimisă niciodată către modelul AI).",
+    "isSigned": false,
+    "visibleToAr": true,
+    "autoApprove": true
+  },
+  "tracks": []
+}

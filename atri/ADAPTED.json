@@ -1,0 +1,14 @@
+{
+  "lib/ws.ts": {
+    "from": "d28a7f970f0d6383b9e7b91fbc7d650cdb492461bd6fe6ad66072715d1be13dc",
+    "note": "stand-in: only the AudioLevels interface, copied verbatim (the visualiser imports nothing else from ws.ts)"
+  },
+  "lib/atriApp.ts": {
+    "from": "b313ac629f4ec8b85ca709730b3cc554c1cf8869f66154a7637d9d63d5589075",
+    "note": "stand-in: isApp() only, same answer as Atri's (window.__ATRI_APP__)"
+  },
+  "lib/browserAudio.ts": {
+    "from": "3c5e4be1d21a486d9ca905656b413c98d99515e30e6690a12249bfa9624ccdec",
+    "note": "Atri's capture + three inputs: song file (heard), microphone (no output delay), tab/screen share (Atri's path); every change marked HACKATHON"
+  }
+}
