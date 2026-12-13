@@ -1,27 +1,29 @@
 "use client";
-// Live screen for the laptop facing the aisle: QR to /vote, live counters, leaders, real cost.
-import { Maximize2, Minimize2 } from "lucide-react";
+// Live screen for the laptop facing the aisle: QR to /vote, live QR scans, votes, and leaders.
+import { AlertCircle, Maximize2, Minimize2 } from "lucide-react";
+import Link from "next/link";
 import QRCode from "qrcode";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Cover } from "@/components/Cover";
 import { PageHead } from "@/components/Shell";
-import { useCountUp } from "@/components/ui";
+import { Empty, useCountUp } from "@/components/ui";
 import { api } from "@/lib/api";
 import { usePublicOrigin } from "@/lib/origin";
-import { useCopy } from "@/lib/store";
+import { useAppState, useCopy } from "@/lib/store";
 import { useApi } from "@/lib/useApi";
 import { coverSeed } from "@/lib/util";
+import type { DashboardMetricsResponse, DashboardTrackItem } from "@/shared/contracts";
 
-const money = (v: number, digits = 2) =>
-  new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: digits, maximumFractionDigits: digits }).format(v);
+type TrackWithCover = DashboardTrackItem & { coverUrl?: string | null };
+type MetricsWithQr = DashboardMetricsResponse & { qr?: { scansToday?: number } };
 
 export default function RadarPage() {
   const t = useCopy();
+  const { lang } = useAppState();
   const box = useRef<HTMLDivElement>(null);
   const origin = usePublicOrigin();
   const [qr, setQr] = useState("");
   const [full, setFull] = useState(false);
-  const [volume, setVolume] = useState(3000);
   const metrics = useApi("label:metrics", api.metrics, { refreshMs: 3000 });
   const tracks = useApi("label:radar", () => api.dashboardTracks({ mode: "triaged", enableAntiBias: false }), { refreshMs: 3000 });
   const url = origin ? `${origin}/vote` : "";
@@ -39,8 +41,11 @@ export default function RadarPage() {
     return () => document.removeEventListener("fullscreenchange", on);
   }, []);
 
-  const list = tracks.data?.tracks ?? [];
-  const totals = useMemo(() => list.reduce((a, x) => ({ listens: a.listens + x.audience.qualifiedListens, votes: a.votes + x.audience.votes }), { listens: 0, votes: 0 }), [list]);
+  const list = (tracks.data?.tracks ?? []) as TrackWithCover[];
+  const totals = useMemo(
+    () => list.reduce((a, x) => ({ listens: a.listens + x.audience.qualifiedListens, votes: a.votes + x.audience.votes }), { listens: 0, votes: 0 }),
+    [list],
+  );
   const leaders = useMemo(
     () =>
       [...list]
@@ -49,25 +54,58 @@ export default function RadarPage() {
         .slice(0, 3),
     [list, tracks.data?.minListens],
   );
-  const listens = useCountUp(metrics.data?.totalQualifiedListens ?? totals.listens);
+  const metricsWithQr = metrics.data as MetricsWithQr | undefined;
+  const qrScans = useCountUp(metricsWithQr?.qr?.scansToday ?? metricsWithQr?.totalQualifiedListens ?? totals.listens);
   const votes = useCountUp(totals.votes);
-  const fmt = (n: number) => new Intl.NumberFormat("ro-RO").format(n);
-  const pct = ((volume - 500) / (10000 - 500)) * 100;
-  const m = metrics.data;
-  const perTrack = m?.avgCostUsd ?? 0;
+  const fmt = (n: number) => new Intl.NumberFormat(lang === "ro" ? "ro-RO" : "en-US").format(n);
+  const toggleFullscreen = () => (document.fullscreenElement ? void document.exitFullscreen() : void box.current?.requestFullscreen?.());
+  const exitLabel = lang === "ro" ? "Ieși din ecran complet" : "Exit fullscreen";
+
+  if (metrics.error && tracks.error && !metrics.data && !tracks.data) {
+    return (
+      <div className="page">
+        <PageHead title={t.nav.radar} />
+        <Empty icon={<AlertCircle strokeWidth={2.2} />} title={t.common.error} sub={metrics.error.message || tracks.error.message}>
+          <button
+            type="button"
+            className="btn btn-gray"
+            onClick={() => {
+              void metrics.reload();
+              void tracks.reload();
+            }}
+          >
+            {t.common.retry}
+          </button>
+        </Empty>
+      </div>
+    );
+  }
 
   return (
     <div className="page">
       <PageHead
         title={t.nav.radar}
         actions={
-          <button className="btn btn-gray" aria-label={t.label.fullscreen} title={t.label.fullscreen} onClick={() => (document.fullscreenElement ? void document.exitFullscreen() : void box.current?.requestFullscreen?.())}>
+          <button type="button" className="btn btn-gray" aria-label={full ? exitLabel : t.label.fullscreen} title={full ? exitLabel : t.label.fullscreen} onClick={toggleFullscreen}>
             {full ? <Minimize2 strokeWidth={2.4} /> : <Maximize2 strokeWidth={2.4} />}
             <span className="btn-label">{t.label.fullscreen}</span>
           </button>
         }
       />
-      <div className="radar-wrap" ref={box}>
+      <div className="radar-wrap" ref={box} style={full ? { position: "relative" } : undefined}>
+        {full && (
+          <button
+            type="button"
+            className="btn btn-gray"
+            aria-label={exitLabel}
+            title={exitLabel}
+            onClick={toggleFullscreen}
+            style={{ position: "fixed", top: 20, right: 20, zIndex: 50 }}
+          >
+            <Minimize2 strokeWidth={2.4} />
+            <span>{exitLabel}</span>
+          </button>
+        )}
         <div className="radar">
           <div className="card qr-card">
             <div className="title-2">{t.label.scan}</div>
@@ -80,9 +118,9 @@ export default function RadarPage() {
               <div className="card live-num">
                 <span className="eyebrow" style={{ display: "flex", alignItems: "center", gap: 6 }}>
                   <span className="nav-live" style={{ margin: 0 }} />
-                  {t.common.listens}
+                  {t.label.qrScans}
                 </span>
-                <b>{fmt(listens)}</b>
+                <b>{fmt(qrScans)}</b>
               </div>
               <div className="card live-num">
                 <span className="eyebrow">{t.label.votes}</span>
@@ -94,54 +132,25 @@ export default function RadarPage() {
               <div className="eyebrow" style={{ padding: "10px 10px 4px" }}>
                 {t.label.leaders}
               </div>
-              {leaders.map((x, i) => (
-                <div key={x.trackId} className="leader">
-                  <span className="rank" style={{ color: "var(--label)" }}>
-                    {i + 1}
-                  </span>
-                  <Cover seed={coverSeed(x.trackId)} size={44} radius={8} />
-                  <div style={{ minWidth: 0 }}>
-                    <div className="headline ellipsis">{x.artistName}</div>
-                    <div className="row-sub ellipsis">{x.title}</div>
-                  </div>
-                  <span className="subhead num">{`${Math.round(x.audience.wilsonScore * 100)}%`}</span>
-                </div>
-              ))}
-            </div>
-
-            <div className="card cost">
-              <div>
-                <div className="eyebrow">{t.label.cost}</div>
-                <div className="val">{money(perTrack, 4)}</div>
-                <div className="subhead">{t.label.perTrack}</div>
-              </div>
-              <div>
-                <div className="eyebrow">{t.label.latency}</div>
-                <div className="val num">{m ? `${(m.medianLatencyMs / 1000).toFixed(1).replace(".", ",")} s` : "—"}</div>
-                <div className="subhead">{m?.aiRuntimeLabel ?? t.label.perTrack}</div>
-              </div>
-              <div className="slider">
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 12 }}>
-                  <span className="subhead num">{`${fmt(volume)} ${t.label.tracksPerMonth}`}</span>
-                  <span className="val" style={{ fontSize: 22 }}>
-                    {money(volume * perTrack)}
-                    <span className="subhead" style={{ marginLeft: 6 }}>
-                      {t.label.perMonth}
+              {tracks.data && leaders.length === 0 ? (
+                <p className="subhead" style={{ padding: "12px 10px" }}>
+                  {lang === "ro" ? "Încă nu sunt destule voturi pentru clasament." : "Not enough votes for leaders yet."}
+                </p>
+              ) : (
+                leaders.map((x, i) => (
+                  <Link key={x.trackId} href={`/dashboard/${x.trackId}?from=top`} className="leader">
+                    <span className="rank" style={{ color: "var(--label)" }}>
+                      {i + 1}
                     </span>
-                  </span>
-                </div>
-                <input
-                  className="range"
-                  type="range"
-                  min={500}
-                  max={10000}
-                  step={500}
-                  value={volume}
-                  aria-label={t.label.tracksPerMonth}
-                  onChange={(e) => setVolume(Number(e.target.value))}
-                  style={{ "--p": `${pct}%` } as React.CSSProperties}
-                />
-              </div>
+                    <Cover seed={coverSeed(x.trackId)} src={x.coverUrl} size={44} radius={8} />
+                    <div style={{ minWidth: 0 }}>
+                      <div className="headline ellipsis">{x.artistName}</div>
+                      <div className="row-sub ellipsis">{x.title}</div>
+                    </div>
+                    <span className="subhead num">{`${fmt(Math.round(x.audience.wilsonScore * 100))}%`}</span>
+                  </Link>
+                ))
+              )}
             </div>
           </div>
         </div>

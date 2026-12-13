@@ -46,7 +46,7 @@ export function roleFor(path: string, stored: Role): Role {
 
 /** Pages where the song must stay anonymous: they own their playback. */
 export const isBlindPath = (path: string) =>
-  path === "/vote" || path.startsWith("/break") || path.startsWith("/dashboard/compare");
+  path === "/vote" || path.startsWith("/break");
 
 /** Client-side navigations this page load (so "Back" knows it can go back inside the app). */
 export const nav = { count: 0 };

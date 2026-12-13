@@ -3,11 +3,11 @@
 // heart = in Favorites, "+" = any playlist, "…" = remove from this playlist.
 import { Heart, MoreHorizontal, Trash2 } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { enc, libChanged, PLATFORM_NAME, type LibItem, type LinkItem, type SongItem } from "@/lib/encore";
 import { isPlayingSong, playList, useEmbed, type Playable } from "@/lib/music";
 import { engine, usePlayer } from "@/lib/player";
-import { useAppState } from "@/lib/store";
+import { useAppState, useCopy } from "@/lib/store";
 import { hashString, mmss } from "@/lib/util";
 import { AddToPlaylist } from "./AddToPlaylist";
 import { Cover } from "./Cover";
@@ -38,10 +38,12 @@ export function SongRow({
 }) {
   const it = list[i]!;
   const { lang } = useAppState();
+  const copy = useCopy();
   const t = T[lang];
   const p = usePlayer();
   const dock = useEmbed();
   const [fav, setFav] = useState(saved);
+  useEffect(() => setFav(saved), [saved]);
   const link: LinkItem | null = it.kind === "link" ? it : it.embed;
   const active = link ? dock?.id === link.id : isPlayingSong(it.id, p.key);
   const playing = active && (link ? true : p.playing || p.loading);
@@ -59,7 +61,7 @@ export function SongRow({
       libChanged();
     } catch {
       setFav(!next);
-      toast(t.err);
+      toast(t.err, "err");
     }
   };
 
@@ -68,7 +70,7 @@ export function SongRow({
       <button
         className="song-play"
         onClick={() => (active && !link ? engine.toggle() : playList(list, i))}
-        aria-label={playing ? "Pauză" : `Redă ${it.title}`}
+        aria-label={playing ? copy.common.pause : `${copy.common.play} ${it.title}`}
       >
         <Cover seed={hashString(it.id)} src={art} size={44} radius={6} />
         <span className="song-play-ico">{playing && !link ? <PauseGlyph /> : <PlayGlyph style={{ marginLeft: 2 }} />}</span>
@@ -101,7 +103,7 @@ export function SongRow({
       {playlistId && (
         <Menu
           trigger={(open, isOpen) => (
-            <button className="icon-btn song-more" onClick={open} aria-expanded={isOpen} aria-label="Mai mult">
+            <button className="icon-btn song-more" onClick={open} aria-expanded={isOpen} aria-label={copy.common.more}>
               <MoreHorizontal strokeWidth={2.2} />
             </button>
           )}
@@ -115,7 +117,7 @@ export function SongRow({
                   toast(t.removed);
                   libChanged();
                 } catch {
-                  toast(t.err);
+                  toast(t.err, "err");
                 }
               }}
             >

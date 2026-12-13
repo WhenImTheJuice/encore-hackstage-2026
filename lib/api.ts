@@ -3,8 +3,6 @@
 import type {
   ActiveBreakPollResponse,
   ArtistTrackDetail,
-  BlindAuditPairResponse,
-  BlindAuditSubmitResponse,
   CastBreakVoteResponse,
   CloseBreakPollResponse,
   CreateBreakPollRequest,
@@ -26,7 +24,7 @@ import type {
   BreakPollView,
   CatalogGap,
 } from "@/shared/contracts";
-import type { BlindAuditVerdict, Genre } from "@/shared/taxonomy";
+import type { Genre } from "@/shared/taxonomy";
 
 export class ApiError extends Error {
   constructor(
@@ -60,6 +58,10 @@ export async function req<T>(method: string, url: string, body?: unknown): Promi
     data = null;
   }
   if (!res.ok) {
+    if (res.status === 401) {
+      voterReady = null;
+      roleReady.clear();
+    }
     const e = (data as { error?: { code?: string; message?: string; details?: Record<string, unknown> } } | null)?.error;
     throw new ApiError(res.status, e?.code ?? "internal_error", e?.message ?? res.statusText, e?.details);
   }
@@ -133,7 +135,7 @@ export interface ArtistTrackRow {
   votes: number;
 }
 
-const label = <T,>(fn: () => Promise<T>) => ensureRole("label").then(fn);
+const label = <T,>(fn: () => Promise<T>) => ensureRole("label").catch(() => undefined).then(fn);
 const artist = <T,>(fn: () => Promise<T>) => ensureRole("artist").catch(() => undefined).then(fn);
 
 export const api = {
@@ -176,17 +178,16 @@ export const api = {
   moderate: (id: string, moderation: "approved" | "rejected") =>
     label(() => req<unknown>("POST", `/api/dashboard/tracks/${id}/moderate`, { moderation })),
   override: (id: string, genre: Genre) => label(() => req<unknown>("POST", `/api/dashboard/tracks/${id}/override`, { genre })),
-  blindPair: (genre?: Genre) => label(() => req<BlindAuditPairResponse>("GET", `/api/dashboard/blind-audit${genre ? `?genre=${genre}` : ""}`)),
-  blindSubmit: (body: { trackAId: string; trackBId: string; verdictA: BlindAuditVerdict; verdictB: BlindAuditVerdict; preferredTrackId: string | null }) =>
-    label(() => req<BlindAuditSubmitResponse>("POST", "/api/dashboard/blind-audit", { reviewerLabel: "Demo A&R", ...body })),
   metrics: () => label(() => req<DashboardMetricsResponse>("GET", "/api/dashboard/metrics")),
   importTickets: (csvText: string) => label(() => req<TicketsImportResponse>("POST", "/api/dashboard/tickets/import", { csvText })),
   labelTrack: (id: string) => label(() => req<TrackDetail>("GET", `/api/tracks/${id}`)),
 
   // dj / stage
   suggestPoll: (body: SuggestBreakPollRequest) => label(() => req<SuggestBreakPollResponse>("POST", "/api/dj/break-polls/suggest", body)),
-  createPoll: (body: Partial<CreateBreakPollRequest> & Pick<CreateBreakPollRequest, "stageName" | "question" | "options">) =>
-    label(() => req<{ poll: BreakPollView }>("POST", "/api/dj/break-polls", body)),
+  createPoll: (
+    body: Partial<CreateBreakPollRequest> &
+      Pick<CreateBreakPollRequest, "stageName" | "question" | "outgoingVibe" | "incomingVibe" | "options">,
+  ) => label(() => req<BreakPollView>("POST", "/api/dj/break-polls", body)),
   closePoll: (id: string) => label(() => req<CloseBreakPollResponse>("POST", `/api/dj/break-polls/${id}/close`)),
   demoTicket: () => label(() => req<DemoTicketResponse>("GET", "/api/dj/demo-ticket")),
   claimToken: () => label(() => req<{ token: string }>("GET", "/api/dj/claim-token")),

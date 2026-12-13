@@ -116,12 +116,30 @@ function shouldTrustProxyHeaders(): boolean {
   return process.env.NODE_ENV === 'test';
 }
 
+function trustedProxyHops(): number {
+  const parsed = Number.parseInt(process.env.TRUST_PROXY_HOPS ?? '1', 10);
+  return Number.isFinite(parsed) && parsed >= 1 ? parsed : 1;
+}
+
 function clientIp(req: HeaderCarrier): string {
   if (shouldTrustProxyHeaders()) {
     const forwarded = req.headers.get('x-forwarded-for');
     if (forwarded) {
-      const first = sanitizeIpCandidate(forwarded.split(',')[0]);
-      if (first) return first;
+      const parts = forwarded
+        .split(',')
+        .map((p) => p.trim())
+        .filter(Boolean);
+      if (parts.length > 0) {
+        // When TRUST_PROXY=true, take the rightmost proxy-appended hop (or N hops from right)
+        // so client-prepended X-Forwarded-For values cannot bypass rate limits.
+        // In NODE_ENV=test with TRUST_PROXY unset, preserve legacy first-hop unit-test behavior.
+        const idx =
+          process.env.TRUST_PROXY === 'true'
+            ? Math.max(0, parts.length - trustedProxyHops())
+            : 0;
+        const candidate = sanitizeIpCandidate(parts[idx]);
+        if (candidate) return candidate;
+      }
     }
     const realIp = sanitizeIpCandidate(req.headers.get('x-real-ip'));
     if (realIp) return realIp;

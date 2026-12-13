@@ -25,7 +25,22 @@ export function ShowRow({ s, withArtist = false, onDelete }: { s: Show; withArti
   const dt = new Date(y!, m! - 1, d!);
   const bp = /beach,? please/i.test(s.venue);
   const n = daysUntil(s.date);
-  const when = n === 0 ? (lang === "ro" ? "Azi" : "Today") : n === 1 ? (lang === "ro" ? "Mâine" : "Tomorrow") : n < 14 ? (lang === "ro" ? `în ${n} zile` : `in ${n} days`) : `${DAYS[lang][dt.getDay()]} · ${y}`;
+  const when =
+    !Number.isFinite(n) || n < 0
+      ? `${DAYS[lang][dt.getDay()]} · ${y}`
+      : n === 0
+        ? lang === "ro"
+          ? "Azi"
+          : "Today"
+        : n === 1
+          ? lang === "ro"
+            ? "Mâine"
+            : "Tomorrow"
+          : n < 14
+            ? lang === "ro"
+              ? `în ${n} zile`
+              : `in ${n} days`
+            : `${DAYS[lang][dt.getDay()]} · ${y}`;
   return (
     <div className={`show-row${bp ? " is-bp" : ""}`}>
       <div className="show-date">

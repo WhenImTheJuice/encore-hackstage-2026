@@ -1,14 +1,16 @@
 "use client";
 // One track, album-page style, from GET /api/tracks/[id]. Artist: notes, listeners, clip.
 // Label: same, plus genre correction and moderation.
-import { ChevronDown, Crown, Film, SlidersHorizontal, TriangleAlert } from "lucide-react";
+import { ChevronDown, Crown, Film, SlidersHorizontal, Trash2, TriangleAlert } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { api, type ApiError, type TrackDetail } from "@/lib/api";
+import { enc } from "@/lib/encore";
 import { count, L } from "@/lib/labels";
 import { engine, usePlayer } from "@/lib/player";
 import { useAppState, useCopy } from "@/lib/store";
-import { useApi } from "@/lib/useApi";
+import { clearApiCache, useApi } from "@/lib/useApi";
 import { coverSeed, mmss } from "@/lib/util";
 import type { ArtistTrackDetail } from "@/shared/contracts";
 import { GENRES, type Genre } from "@/shared/taxonomy";
@@ -41,21 +43,41 @@ export function StatusChip({ k }: { k: StatusKey }) {
   );
 }
 
-export function playDetail(d: ArtistTrackDetail["track"]) {
+export function playDetail(d: ArtistTrackDetail["track"], coverUrl?: string | null) {
   if (!d.audioUrl) return;
-  engine.play(`t:${d.id}`, { url: d.audioUrl, startS: d.hookStartS, endS: d.hookEndS }, { title: d.title, subtitle: d.artistName, cover: coverSeed(d.id) });
+  engine.play(`t:${d.id}`, { url: d.audioUrl, startS: d.hookStartS, endS: d.hookEndS }, { title: d.title, subtitle: d.artistName, cover: coverSeed(d.id), coverUrl });
 }
 
-export function TrackView({ detail, mode, onChange }: { detail: TrackDetail; mode: "artist" | "label"; onChange: () => void }) {
+export function TrackView({
+  detail,
+  mode,
+  onChange,
+  backHref,
+  backLabel,
+}: {
+  detail: TrackDetail;
+  mode: "artist" | "label";
+  onChange: () => void;
+  backHref?: string;
+  backLabel?: string;
+}) {
   const t = useCopy();
   const { lang } = useAppState();
+  const router = useRouter();
   const p = usePlayer();
   const shortlist = useApi("shortlist", api.shortlist);
   const [fixOpen, setFixOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [modBusy, setModBusy] = useState(false);
+  const [genreBusy, setGenreBusy] = useState(false);
   const { track, analysis, retention } = detail;
   const top5 = (shortlist.data?.items ?? []).map((x) => x.trackId);
   const st = statusOf({ ...track }, top5);
-  const isPlaying = p.key === `t:${track.id}` && p.playing;
+  const previewKey = `t:${track.id}`;
+  const fullKey = `full:${track.id}`;
+  const isPlayingPreview = p.key === previewKey && p.playing;
+  const isPlayingFull = p.key === fullKey && p.playing;
   const seed = coverSeed(track.id);
   const [c1, c2] = palette(seed);
   const genre = analysis?.effectiveGenre;
@@ -63,30 +85,74 @@ export function TrackView({ detail, mode, onChange }: { detail: TrackDetail; mod
   const curve = retention.points.map((x) => Math.round(x.remainingPct));
   const hasCurve = retention.totalListens > 0 && curve.length === 16;
   const stage = detail.liveStageDemand;
+  const resolvedBackHref = backHref ?? (mode === "artist" ? "/artist" : "/dashboard");
+  const resolvedBackLabel = backLabel ?? (mode === "artist" ? t.nav.artist : t.nav.dashboard);
+  const hideDuplicateVocal =
+    analysis?.language === "instrumental" &&
+    (analysis.vocal === "instrumental" || (analysis.vocal as string) === "fara_voce");
+
+  const playFull = () => {
+    if (!track.audioUrl) return;
+    if (p.key === fullKey) return engine.toggle();
+    const startS = detail.extra?.trimStartS ?? 0;
+    const endS = detail.extra?.trimEndS ?? track.durationS ?? track.hookEndS;
+    engine.play(
+      fullKey,
+      { url: track.audioUrl, startS, endS },
+      { title: track.title, subtitle: track.artistName, cover: seed, coverUrl: detail.extra?.coverUrl },
+    );
+  };
 
   const override = async (g: Genre) => {
+    if (genreBusy) return;
+    setGenreBusy(true);
     try {
       await api.override(track.id, g);
+      toast(lang === "ro" ? `Gen schimbat: ${L.genre(g, lang)}` : `Genre changed: ${L.genre(g, lang)}`);
       onChange();
     } catch {
-      toast(t.common.error);
+      toast(t.common.error, "err");
+    } finally {
+      setGenreBusy(false);
     }
   };
+
   const moderate = async (m: "approved" | "rejected") => {
+    if (modBusy) return;
+    setModBusy(true);
     try {
       await api.moderate(track.id, m);
       window.dispatchEvent(new Event("encore:moderated"));
-      toast(m === "approved" ? t.label.approved : t.label.rejected);
+      toast(m === "approved" ? t.label.approved : t.label.rejected, m === "approved" ? "ok" : "err");
       onChange();
     } catch {
-      toast(t.common.error);
+      toast(t.common.error, "err");
+    } finally {
+      setModBusy(false);
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (deleteBusy) return;
+    setDeleteBusy(true);
+    try {
+      await enc.deleteTrack(track.id);
+      engine.stop();
+      clearApiCache();
+      setDeleteOpen(false);
+      toast(lang === "ro" ? "Piesa a fost ștearsă" : "Song deleted");
+      router.push("/artist");
+    } catch (err) {
+      toast((err as Error).message || t.common.error, "err");
+    } finally {
+      setDeleteBusy(false);
     }
   };
 
   return (
     <div className="page" style={{ position: "relative" }}>
       <div className="tint" aria-hidden style={{ background: `radial-gradient(50% 60% at 30% 40%, ${c1}, transparent 70%), radial-gradient(40% 50% at 70% 30%, ${c2}, transparent 70%)` }} />
-      <BackBar href={mode === "artist" ? "/artist" : "/dashboard"} label={mode === "artist" ? t.nav.artist : t.nav.dashboard} />
+      <BackBar href={resolvedBackHref} label={resolvedBackLabel} />
       <header className="track-head">
         <Cover seed={seed} src={detail.extra?.coverUrl} className="art" />
         <div className="track-info">
@@ -123,22 +189,42 @@ export function TrackView({ detail, mode, onChange }: { detail: TrackDetail; mod
             ))}
           </div>
           <div className="buttons">
-            <button className="btn btn-white" disabled={!track.audioUrl} onClick={() => (p.key === `t:${track.id}` ? engine.toggle() : playDetail(track))}>
-              {isPlaying ? <PauseGlyph /> : <PlayGlyph />}
-              {isPlaying ? t.common.pause : t.common.play}
+            <button
+              type="button"
+              className="btn btn-white"
+              disabled={!track.audioUrl}
+              onClick={() => (p.key === previewKey ? engine.toggle() : playDetail(track, detail.extra?.coverUrl))}
+            >
+              {isPlayingPreview ? <PauseGlyph /> : <PlayGlyph />}
+              {isPlayingPreview ? t.common.pause : `${t.common.play} 15 s`}
+            </button>
+            <button type="button" className="btn btn-gray" disabled={!track.audioUrl} onClick={playFull}>
+              {isPlayingFull ? <PauseGlyph /> : <PlayGlyph />}
+              {isPlayingFull ? t.common.pause : lang === "ro" ? "Piesa întreagă" : "Full song"}
             </button>
             {mode === "artist" ? (
               <>
                 {detail.extra?.owner && (
-                  <button className="btn btn-primary" onClick={() => document.getElementById("edit")?.scrollIntoView({ behavior: "smooth", block: "start" })}>
+                  <button type="button" className="btn btn-primary" onClick={() => document.getElementById("edit")?.scrollIntoView({ behavior: "smooth", block: "start" })}>
                     <SlidersHorizontal strokeWidth={2.4} />
-                    {lang === "ro" ? "Ajustează" : "Adjust"}
+                    {t.artist.edit}
                   </button>
                 )}
                 {analysis && (
-                  <button className="btn btn-gray" onClick={() => document.getElementById("clip")?.scrollIntoView({ behavior: "smooth", block: "start" })}>
+                  <button type="button" className="btn btn-gray" onClick={() => document.getElementById("clip")?.scrollIntoView({ behavior: "smooth", block: "start" })}>
                     <Film strokeWidth={2.2} />
                     {t.artist.clip}
+                  </button>
+                )}
+                {detail.extra?.owner && (
+                  <button
+                    type="button"
+                    className="btn btn-gray"
+                    aria-label={lang === "ro" ? "Șterge piesa" : "Delete song"}
+                    onClick={() => setDeleteOpen(true)}
+                  >
+                    <Trash2 size={15} strokeWidth={2.2} />
+                    {lang === "ro" ? "Șterge" : "Delete"}
                   </button>
                 )}
               </>
@@ -147,8 +233,16 @@ export function TrackView({ detail, mode, onChange }: { detail: TrackDetail; mod
                 {analysis && (
                   <Menu
                     align="left"
-                    trigger={(open) => (
-                      <button className="btn btn-gray" onClick={open}>
+                    trigger={(open, isOpen) => (
+                      <button
+                        type="button"
+                        className="btn btn-gray"
+                        onClick={open}
+                        disabled={genreBusy}
+                        aria-label={t.label.overrideGenre}
+                        title={t.label.overrideGenre}
+                        aria-expanded={isOpen}
+                      >
                         {L.genre(genre, lang)}
                         <ChevronDown strokeWidth={2.4} />
                       </button>
@@ -159,6 +253,7 @@ export function TrackView({ detail, mode, onChange }: { detail: TrackDetail; mod
                         {GENRES.map((g) => (
                           <button
                             key={g}
+                            type="button"
                             role="menuitem"
                             onClick={() => {
                               void override(g);
@@ -175,11 +270,11 @@ export function TrackView({ detail, mode, onChange }: { detail: TrackDetail; mod
                 )}
                 {track.moderation === "pending" && (
                   <>
-                    <button className="btn btn-gray" onClick={() => void moderate("rejected")}>
-                      {t.label.reject}
+                    <button type="button" className="btn btn-gray" disabled={modBusy} onClick={() => void moderate("rejected")}>
+                      {modBusy ? <span className="spin" /> : t.label.reject}
                     </button>
-                    <button className="btn btn-primary" onClick={() => void moderate("approved")}>
-                      {t.label.approve}
+                    <button type="button" className="btn btn-primary" disabled={modBusy} onClick={() => void moderate("approved")}>
+                      {modBusy ? <span className="spin" /> : t.label.approve}
                     </button>
                   </>
                 )}
@@ -210,7 +305,7 @@ export function TrackView({ detail, mode, onChange }: { detail: TrackDetail; mod
                 {t.artist.tags} <AiPill />
               </h2>
               {mode === "artist" && (
-                <button className="btn btn-text" onClick={() => setFixOpen(true)}>
+                <button type="button" className="btn btn-text" onClick={() => setFixOpen(true)}>
                   {t.artist.fix}
                 </button>
               )}
@@ -227,17 +322,19 @@ export function TrackView({ detail, mode, onChange }: { detail: TrackDetail; mod
                 <div className="k">{t.common.language}</div>
                 <div className="v">{L.language(analysis.language, lang)}</div>
               </div>
-              <div className="card">
-                <div className="k">{t.artist.vocal}</div>
-                <div className="v">{L.vocal(analysis.vocal, lang)}</div>
-              </div>
+              {!hideDuplicateVocal && (
+                <div className="card">
+                  <div className="k">{t.artist.vocal}</div>
+                  <div className="v">{L.vocal(analysis.vocal, lang)}</div>
+                </div>
+              )}
               <div className="card">
                 <div className="k">{t.artist.moods}</div>
                 <div className="v">{analysis.moods.map((m) => L.mood(m, lang)).join(", ")}</div>
               </div>
             </div>
             {detail.extra && detail.extra.artistTags.length > 0 && (
-              <div className="chips" style={{ marginBottom: 12 }}>
+              <div className="chips" style={{ marginTop: 12, marginBottom: 12 }}>
                 {detail.extra.artistTags.map((g) => (
                   <span key={g} className="chip chip-outline">
                     #{g}
@@ -253,16 +350,16 @@ export function TrackView({ detail, mode, onChange }: { detail: TrackDetail; mod
               <div className="card">
                 <div className="k eyebrow">{t.artist.strengths}</div>
                 <ul className="bullets">
-                  {analysis.strengths.map((x) => (
-                    <li key={x}>{x}</li>
+                  {analysis.strengths.map((x, i) => (
+                    <li key={`${i}-${x}`}>{x}</li>
                   ))}
                 </ul>
               </div>
               <div className="card">
                 <div className="k eyebrow">{t.artist.toWork}</div>
                 <ul className="bullets warn">
-                  {analysis.gaps.map((x) => (
-                    <li key={x}>{x}</li>
+                  {analysis.gaps.map((x, i) => (
+                    <li key={`${i}-${x}`}>{x}</li>
                   ))}
                 </ul>
               </div>
@@ -277,7 +374,7 @@ export function TrackView({ detail, mode, onChange }: { detail: TrackDetail; mod
             </div>
             <div className="notes">
               {analysis.mentorship_notes.map((n, i) => (
-                <div key={i} className="card note">
+                <div key={`${i}-${n}`} className="card note">
                   <div className="n">{i + 1}</div>
                   <p>{n}</p>
                 </div>
@@ -335,13 +432,40 @@ export function TrackView({ detail, mode, onChange }: { detail: TrackDetail; mod
         <section className="section" id="clip" style={{ scrollMarginTop: 24 }}>
           <div className="section-head">
             <h2 className="title-2">{t.artist.clip}</h2>
-            <span className="subhead">1080 × 1920</span>
+            <span className="subhead">Vertical 9:16</span>
           </div>
           <ClipExport detail={detail} />
         </section>
       )}
 
       <FixSheet open={fixOpen} onClose={() => setFixOpen(false)} trackId={track.id} />
+
+      <Sheet
+        open={deleteOpen}
+        onClose={() => !deleteBusy && setDeleteOpen(false)}
+        title={lang === "ro" ? "Ștergi piesa?" : "Delete song?"}
+      >
+        <div className="form">
+          <p className="subhead">
+            {lang === "ro"
+              ? `«${track.title}» și statisticile ei vor fi șterse definitiv.`
+              : `“${track.title}” and its stats will be permanently deleted.`}
+          </p>
+          <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
+            <button type="button" className="btn btn-gray" disabled={deleteBusy} onClick={() => setDeleteOpen(false)}>
+              {t.common.cancel}
+            </button>
+            <button
+              type="button"
+              className="btn btn-pink"
+              disabled={deleteBusy}
+              onClick={() => void confirmDelete()}
+            >
+              {deleteBusy ? <span className="spin" /> : lang === "ro" ? "Șterge definitiv" : "Delete permanently"}
+            </button>
+          </div>
+        </div>
+      </Sheet>
     </div>
   );
 }
@@ -359,7 +483,7 @@ function FixSheet({ open, onClose, trackId }: { open: boolean; onClose: () => vo
         className="form"
         onSubmit={async (e) => {
           e.preventDefault();
-          if (!ok) return;
+          if (!ok || busy) return;
           setBusy(true);
           try {
             await api.contest(trackId, { field, proposedValue: value.trim(), reason: reason.trim() });
@@ -368,7 +492,7 @@ function FixSheet({ open, onClose, trackId }: { open: boolean; onClose: () => vo
             onClose();
             toast(t.artist.sent);
           } catch (err) {
-            toast((err as ApiError).message || t.common.error);
+            toast((err as ApiError).message || t.common.error, "err");
           } finally {
             setBusy(false);
           }

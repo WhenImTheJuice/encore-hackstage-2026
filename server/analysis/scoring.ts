@@ -41,6 +41,7 @@ function clampInt(value: number, min: number, max: number): number {
 }
 
 interface GapEvaluation {
+  id: string;
   matched: boolean;
   fitPct: number;
   bonus: number;
@@ -66,6 +67,7 @@ function evaluateCatalogGap(
 
   if (constrainedCount === 0) {
     return {
+      id: gap.id,
       matched: false,
       fitPct: 0,
       bonus: 0,
@@ -109,6 +111,7 @@ function evaluateCatalogGap(
   }
 
   return {
+    id: gap.id,
     matched: fullMatch,
     fitPct,
     bonus: fullMatch ? GAP_PRIORITY_BONUS[gap.priority] : 0,
@@ -120,7 +123,7 @@ function evaluateCatalogGap(
 export function scoreTrack(
   analysis: ScoreableAnalysis,
   criteria: TriageCriteria,
-): TriageScoreResult {
+): TriageScoreResult & { matchedCatalogGapIds: string[] } {
   const override = analysis.manualGenreOverride ?? analysis.manual_genre_override ?? null;
   const effectiveGenre: Genre = override ?? analysis.genre;
   const reasons: string[] = [];
@@ -198,6 +201,7 @@ export function scoreTrack(
   let rawGapBonus = 0;
   let maxGapFit = 0;
   const matchedCatalogGaps: string[] = [];
+  const matchedCatalogGapIds: string[] = [];
 
   for (const gap of activeGaps) {
     const evalResult = evaluateCatalogGap(analysis, effectiveGenre, gap);
@@ -207,6 +211,7 @@ export function scoreTrack(
     if (evalResult.matched) {
       rawGapBonus += evalResult.bonus;
       matchedCatalogGaps.push(evalResult.label);
+      matchedCatalogGapIds.push(evalResult.id);
       const priorityText =
         evalResult.priority === 'high' ? 'prioritate mare' : 'prioritate medie';
       reasons.push(
@@ -225,6 +230,7 @@ export function scoreTrack(
     catalogGapFitScore,
     catalogGapBonus,
     matchedCatalogGaps,
+    matchedCatalogGapIds,
     reasons,
     antiBiasInjected: false,
   };

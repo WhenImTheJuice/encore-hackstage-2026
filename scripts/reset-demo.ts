@@ -4,12 +4,12 @@
  * Restores a deterministic, zero-residue festival showcase state:
  * 1. Loads `.env.local` / `.env` and validates `DATABASE_URL` against remote/production accidents.
  * 2. Applies any pending SQL migrations (`scripts/migrate.ts`).
- * 3. Atomically truncates all 13 runtime tables (`RESTART IDENTITY CASCADE`).
- * 4. Cleans non-seed uploaded audio and rendered MP4 artifacts from `.local-storage/tracks/`
- *    and `.local-storage/ugc/` when `STORAGE_DRIVER=local` (preserving `seed/` and `tracks/seed/`).
- * 5. Runs `runSeed()` from `seed/seed-db.ts`.
+ * 3. Atomically truncates all 30 runtime tables across migrations 0001..0004 (`RESTART IDENTITY CASCADE`).
+ * 4. Cleans non-seed uploaded audio, rendered MP4 artifacts, images, and audio edits from `.local-storage/`
+ *    when `STORAGE_DRIVER=local` (preserving `seed/` and `tracks/seed/`).
+ * 5. Runs `runSeed()` from `seed/seed-db.ts` (including Encore shows, catalog_needs, qr_codes/scans, artist_follows).
  * 6. Executes strict post-reset SQL invariant checks (0 E2E/Smoke residue, 0 live_room listens/votes,
- *    16 tracks, 16 artists, 1 closed historical Break Takeover poll) and exits 0 (or 1 on mismatch).
+ *    16 tracks, 16 artists, 1 closed historical Break Takeover poll, clean Encore v1/v2 counts) and exits 0 (or 1 on mismatch).
  */
 
 import { execFile } from 'node:child_process';
@@ -19,8 +19,14 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { runSeed } from '../seed/seed-db';
+import {
+  SEED_ARTIST_FOLLOWS_COUNT,
+  SEED_QR_CODES_COUNT,
+  SEED_SHOW_COUNT,
+} from '../seed/seed-encore';
 import { closePool, query, withTransaction } from '../server/db/client';
 import { getEnv, getLocalStorageRoot } from '../server/env';
+import { DEFAULT_CATALOG_GAPS } from '../shared/taxonomy';
 
 const execFileAsync = promisify(execFile);
 
@@ -180,6 +186,22 @@ export interface ResetVerificationReport {
   historicalBreakPolls: number;
   activeBreakPolls: number;
   historicalBreakVotes: number;
+  playlists: number;
+  playlistItems: number;
+  artistLinks: number;
+  artistShows: number;
+  catalogNeeds: number;
+  qrCodes: number;
+  qrScans: number;
+  artistFollows: number;
+  trackAudioEdits: number;
+  playHistory: number;
+  fanProfiles: number;
+  artistRoster: number;
+  artistNotes: number;
+  breakQueueItems: number;
+  breakReactions: number;
+  stageSettings: number;
 }
 
 async function verifyCleanDemoState(): Promise<ResetVerificationReport> {
@@ -198,6 +220,22 @@ async function verifyCleanDemoState(): Promise<ResetVerificationReport> {
     historical_break_polls: number;
     active_break_polls: number;
     historical_break_votes: number;
+    playlists: number;
+    playlist_items: number;
+    artist_links: number;
+    artist_shows: number;
+    catalog_needs: number;
+    qr_codes: number;
+    qr_scans: number;
+    artist_follows: number;
+    track_audio_edits: number;
+    play_history: number;
+    fan_profiles: number;
+    artist_roster: number;
+    artist_notes: number;
+    break_queue_items: number;
+    break_reactions: number;
+    stage_settings: number;
   }>(`
     SELECT
       (SELECT count(*)::int FROM tracks WHERE title ILIKE '%E2E%' OR title ILIKE '%Smoke%') AS e2e_or_smoke_tracks,
@@ -213,7 +251,23 @@ async function verifyCleanDemoState(): Promise<ResetVerificationReport> {
       (SELECT count(*)::int FROM ticket_codes WHERE is_active = true) AS ticket_codes,
       (SELECT count(*)::int FROM break_polls WHERE status = 'closed' AND created_by = 'seed-dj') AS historical_break_polls,
       (SELECT count(*)::int FROM break_polls WHERE status = 'active') AS active_break_polls,
-      (SELECT count(*)::int FROM break_poll_votes) AS historical_break_votes
+      (SELECT count(*)::int FROM break_poll_votes) AS historical_break_votes,
+      (SELECT count(*)::int FROM playlists) AS playlists,
+      (SELECT count(*)::int FROM playlist_items) AS playlist_items,
+      (SELECT count(*)::int FROM artist_links) AS artist_links,
+      (SELECT count(*)::int FROM artist_shows) AS artist_shows,
+      (SELECT count(*)::int FROM catalog_needs) AS catalog_needs,
+      (SELECT count(*)::int FROM qr_codes) AS qr_codes,
+      (SELECT count(*)::int FROM qr_scans) AS qr_scans,
+      (SELECT count(*)::int FROM artist_follows) AS artist_follows,
+      (SELECT count(*)::int FROM track_audio_edits) AS track_audio_edits,
+      (SELECT count(*)::int FROM play_history) AS play_history,
+      (SELECT count(*)::int FROM fan_profiles) AS fan_profiles,
+      (SELECT count(*)::int FROM artist_roster) AS artist_roster,
+      (SELECT count(*)::int FROM artist_notes) AS artist_notes,
+      (SELECT count(*)::int FROM break_queue_items) AS break_queue_items,
+      (SELECT count(*)::int FROM break_reactions) AS break_reactions,
+      (SELECT count(*)::int FROM stage_settings) AS stage_settings
   `);
 
   const row = res.rows[0];
@@ -236,6 +290,22 @@ async function verifyCleanDemoState(): Promise<ResetVerificationReport> {
     historicalBreakPolls: row.historical_break_polls,
     activeBreakPolls: row.active_break_polls,
     historicalBreakVotes: row.historical_break_votes,
+    playlists: row.playlists,
+    playlistItems: row.playlist_items,
+    artistLinks: row.artist_links,
+    artistShows: row.artist_shows,
+    catalogNeeds: row.catalog_needs,
+    qrCodes: row.qr_codes,
+    qrScans: row.qr_scans,
+    artistFollows: row.artist_follows,
+    trackAudioEdits: row.track_audio_edits,
+    playHistory: row.play_history,
+    fanProfiles: row.fan_profiles,
+    artistRoster: row.artist_roster,
+    artistNotes: row.artist_notes,
+    breakQueueItems: row.break_queue_items,
+    breakReactions: row.break_reactions,
+    stageSettings: row.stage_settings,
   };
 }
 
@@ -268,6 +338,58 @@ function assertCleanVerification(report: ResetVerificationReport): void {
   if (report.activeBreakPolls !== 0) {
     failures.push(`expected 0 active Break Takeover polls, found ${report.activeBreakPolls}`);
   }
+  if (report.playlists !== 0) {
+    failures.push(`expected 0 playlists, found ${report.playlists}`);
+  }
+  if (report.playlistItems !== 0) {
+    failures.push(`expected 0 playlist_items, found ${report.playlistItems}`);
+  }
+  if (report.artistLinks !== 0) {
+    failures.push(`expected 0 artist_links, found ${report.artistLinks}`);
+  }
+  if (report.artistShows !== SEED_SHOW_COUNT) {
+    failures.push(`expected ${SEED_SHOW_COUNT} seeded artist_shows, found ${report.artistShows}`);
+  }
+  if (report.catalogNeeds !== DEFAULT_CATALOG_GAPS.length) {
+    failures.push(
+      `expected ${DEFAULT_CATALOG_GAPS.length} seeded catalog_needs, found ${report.catalogNeeds}`,
+    );
+  }
+  if (report.qrCodes !== SEED_QR_CODES_COUNT) {
+    failures.push(`expected ${SEED_QR_CODES_COUNT} seeded qr_codes, found ${report.qrCodes}`);
+  }
+  if (report.qrScans <= 0) {
+    failures.push(`expected >0 seeded qr_scans, found ${report.qrScans}`);
+  }
+  if (report.artistFollows !== SEED_ARTIST_FOLLOWS_COUNT) {
+    failures.push(
+      `expected ${SEED_ARTIST_FOLLOWS_COUNT} seeded artist_follows, found ${report.artistFollows}`,
+    );
+  }
+  if (report.trackAudioEdits !== 0) {
+    failures.push(`expected 0 track_audio_edits, found ${report.trackAudioEdits}`);
+  }
+  if (report.playHistory !== 0) {
+    failures.push(`expected 0 play_history, found ${report.playHistory}`);
+  }
+  if (report.fanProfiles !== 0) {
+    failures.push(`expected 0 fan_profiles, found ${report.fanProfiles}`);
+  }
+  if (report.artistRoster !== 0) {
+    failures.push(`expected 0 artist_roster, found ${report.artistRoster}`);
+  }
+  if (report.artistNotes !== 0) {
+    failures.push(`expected 0 artist_notes, found ${report.artistNotes}`);
+  }
+  if (report.breakQueueItems !== 0) {
+    failures.push(`expected 0 break_queue_items, found ${report.breakQueueItems}`);
+  }
+  if (report.breakReactions !== 0) {
+    failures.push(`expected 0 break_reactions, found ${report.breakReactions}`);
+  }
+  if (report.stageSettings !== 0) {
+    failures.push(`expected 0 stage_settings, found ${report.stageSettings}`);
+  }
 
   if (failures.length > 0) {
     throw new Error(`Post-reset verification failed:\n  - ${failures.join('\n  - ')}`);
@@ -284,16 +406,33 @@ export async function runResetDemo(options?: { forceRemote?: boolean }): Promise
 
   console.log(`[reset-demo] Target DB: ${redactDatabaseUrl(env.DATABASE_URL)}`);
 
-  // 1. Ensure all SQL migrations (0001_init.sql + 0002_break_polls.sql) are applied
+  // 1. Ensure all SQL migrations (0001..0004) are applied
   await runMigrationsSubprocess();
 
-  // 2. Truncate all runtime demo tables atomically
+  // 2. Truncate all 30 runtime demo tables across 0001..0004 atomically
   await withTransaction(async (client) => {
     await client.query(`
       TRUNCATE TABLE
+        track_audio_edits,
+        break_poll_ballots,
+        break_queue_items,
+        stage_settings,
+        break_reactions,
         break_poll_votes,
         break_poll_options,
         break_polls,
+        catalog_needs,
+        qr_scans,
+        qr_codes,
+        artist_roster,
+        artist_notes,
+        fan_profiles,
+        artist_follows,
+        play_history,
+        playlist_items,
+        playlists,
+        artist_shows,
+        artist_links,
         ugc_exports,
         ar_blind_audits,
         votes,
@@ -307,7 +446,7 @@ export async function runResetDemo(options?: { forceRemote?: boolean }): Promise
       RESTART IDENTITY CASCADE
     `);
   });
-  console.log('[reset-demo] Truncated all 13 runtime tables (RESTART IDENTITY CASCADE).');
+  console.log('[reset-demo] Truncated all 30 runtime tables across 0001..0004 (RESTART IDENTITY CASCADE).');
 
   // 3. Clean non-seed files from .local-storage/tracks/ and .local-storage/ugc/
   const storageCleanup = await cleanLocalStorageNonSeedFiles();
@@ -317,9 +456,10 @@ export async function runResetDemo(options?: { forceRemote?: boolean }): Promise
     );
   }
 
-  // 3b. Encore: uploaded photos / banners / covers belong to the run being reset.
+  // 3b. Encore: uploaded photos / banners / covers / audio edits belong to the run being reset.
   if (env.STORAGE_DRIVER === 'local') {
     await rm(path.join(getLocalStorageRoot(), 'images'), { recursive: true, force: true });
+    await rm(path.join(getLocalStorageRoot(), 'edits'), { recursive: true, force: true });
   }
 
   // 4. Re-seed deterministic baseline

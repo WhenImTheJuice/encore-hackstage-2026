@@ -1,5 +1,5 @@
 // Filled transport glyphs drawn to match SF Symbols proportions, plus the app mark.
-import type { SVGProps } from "react";
+import { useId, type SVGProps } from "react";
 
 type P = SVGProps<SVGSVGElement>;
 
@@ -37,27 +37,31 @@ export const HeartGlyph = ({ filled, ...p }: P & { filled?: boolean }) => (
 
 /** App mark: a dark app-icon tile holding an inverted triangle (festival motif). */
 export function Mark({ size = 28 }: { size?: number }) {
+  const uid = `mk-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  const bgId = `${uid}-bg`;
+  const glowId = `${uid}-glow`;
+  const triId = `${uid}-tri`;
   return (
     <svg className="mark" width={size} height={size} viewBox="0 0 32 32" aria-hidden>
       <defs>
-        <linearGradient id="mk-bg" x1="0" y1="0" x2="0" y2="1">
+        <linearGradient id={bgId} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0" stopColor="#2a2a2c" />
           <stop offset="1" stopColor="#060606" />
         </linearGradient>
-        <radialGradient id="mk-glow" cx="0.85" cy="0.1" r="0.8">
+        <radialGradient id={glowId} cx="0.85" cy="0.1" r="0.8">
           <stop offset="0" stopColor="#ff4fcb" stopOpacity="0.85" />
           <stop offset="1" stopColor="#ff4fcb" stopOpacity="0" />
         </radialGradient>
-        <linearGradient id="mk-tri" x1="0" y1="0" x2="0" y2="1">
+        <linearGradient id={triId} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0" stopColor="#a6ff8a" />
           <stop offset="1" stopColor="#4fe13a" />
         </linearGradient>
       </defs>
-      <rect width="32" height="32" rx="8" fill="url(#mk-bg)" />
-      <rect width="32" height="32" rx="8" fill="url(#mk-glow)" />
+      <rect width="32" height="32" rx="8" fill={`url(#${bgId})`} />
+      <rect width="32" height="32" rx="8" fill={`url(#${glowId})`} />
       <path
         d="M9.2 10.2h13.6c1 0 1.6 1.1 1.1 1.95l-6.8 11.1c-.5.8-1.7.8-2.2 0l-6.8-11.1c-.5-.85.1-1.95 1.1-1.95Z"
-        fill="url(#mk-tri)"
+        fill={`url(#${triId})`}
       />
       <rect x="0.25" y="0.25" width="31.5" height="31.5" rx="7.75" fill="none" stroke="rgba(255,255,255,.14)" strokeWidth=".5" />
     </svg>

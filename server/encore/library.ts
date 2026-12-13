@@ -63,7 +63,7 @@ export async function playlistItems(playlistIds: string[]) {
   const tracks = await query<TrackCardRow & { item_id: string; playlist_id: string; added_at: Date }>(
     `SELECT pi.id AS item_id, pi.playlist_id, pi.added_at, ${TRACK_CARD_SQL}
        FROM playlist_items pi JOIN tracks t ON t.id = pi.track_id ${TRACK_CARD_JOIN}
-      WHERE pi.playlist_id = ANY($1::uuid[]) AND t.moderation <> 'rejected'`,
+      WHERE pi.playlist_id = ANY($1::uuid[]) AND t.moderation = 'approved' AND t.status = 'ready'`,
     [playlistIds],
   );
   const links = await query<LinkRow & { item_id: string; playlist_id: string; added_at: Date }>(

@@ -10,7 +10,7 @@ import { appendAuditLog, getAnalysisBySha256, getTrackWithArtist } from '@/serve
 import { after as afterResponse } from 'next/server';
 import { analyzeTrackById } from '@/server/analysis/pipeline';
 import { getAudioAnalysisProvider } from '@/server/analysis/provider';
-import { verifyTrackAccess } from '@/server/security/auth';
+import { trackAccess } from '@/server/encore/common';
 import { sha256Hex, timingSafeEqualHex } from '@/server/security/hash';
 import { verifyAudioBuffer, type AudioRejectCode } from '@/server/security/magic-bytes';
 import {
@@ -25,7 +25,7 @@ import { getStorage, isStorageNotFoundError } from '@/server/storage';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -48,7 +48,7 @@ async function rejectUpload(
   await getStorage()
     .deleteObject(storageKey)
     .catch((err: unknown) => logServerError('tracks:complete:delete', err));
-  await query(`UPDATE tracks SET status = 'failed' WHERE id = $1 AND status <> 'ready'`, [trackId]);
+  await query(`UPDATE tracks SET status = 'failed', analyzing_started_at = NULL WHERE id = $1 AND status <> 'ready'`, [trackId]);
   await appendAuditLog({
     actor: 'upload_validator',
     action: 'track.upload_rejected',
@@ -71,7 +71,7 @@ export async function POST(req: Request, context: RouteContext): Promise<Respons
   if (!idParsed.success) return jsonError(400, 'validation_failed', 'ID piesă invalid.');
   const trackId = idParsed.data;
 
-  const access = verifyTrackAccess(req, trackId);
+  const access = await trackAccess(req, trackId);
   if (!access) {
     return jsonError(
       401,
@@ -102,11 +102,12 @@ export async function POST(req: Request, context: RouteContext): Promise<Respons
     // 0. Acquire atomic analyzing lock BEFORE touching storage or running AI (prevents concurrent double-run).
     const lock = await query<{ id: string }>(
       `UPDATE tracks
-          SET status = 'analyzing'
+          SET status = 'analyzing',
+              analyzing_started_at = now()
         WHERE id = $1
           AND (
             status IN ('uploaded', 'failed')
-            OR (status = 'analyzing' AND created_at < now() - interval '90 seconds')
+            OR (status = 'analyzing' AND COALESCE(analyzing_started_at, created_at) < now() - interval '90 seconds')
           )
         RETURNING id`,
       [trackId],
@@ -120,7 +121,7 @@ export async function POST(req: Request, context: RouteContext): Promise<Respons
     try {
       buffer = await getStorage().getObjectBuffer(track.storage_key);
     } catch (err) {
-      await query(`UPDATE tracks SET status = 'uploaded' WHERE id = $1 AND status = 'analyzing'`, [trackId]);
+      await query(`UPDATE tracks SET status = 'uploaded', analyzing_started_at = NULL WHERE id = $1 AND status = 'analyzing'`, [trackId]);
       if (isStorageNotFoundError(err)) {
         return jsonError(400, 'bad_request', 'Fișierul nu a fost încărcat încă. Reîncearcă încărcarea.');
       }
@@ -197,7 +198,7 @@ export async function POST(req: Request, context: RouteContext): Promise<Respons
         if (typeof result?.cached === 'boolean') analysisCached = result.cached;
       } catch (err) {
         logServerError('tracks:complete:analysis', err);
-        await query(`UPDATE tracks SET status = 'failed' WHERE id = $1 AND status = 'analyzing'`, [trackId]);
+        await query(`UPDATE tracks SET status = 'failed', analyzing_started_at = NULL WHERE id = $1 AND status = 'analyzing'`, [trackId]);
         await appendAuditLog({
           actor: 'ai_pipeline',
           action: 'analysis_failed',
@@ -211,8 +212,19 @@ export async function POST(req: Request, context: RouteContext): Promise<Respons
     // Encore: a live Gemini analysis takes 30-60 s. Answer now ('analyzing') and finish after the
     // response; the song page polls every 2 s. The offline analysis and cached results stay instant.
     if (!analysisCached && getAudioAnalysisProvider().name === 'gemini') {
-      afterResponse(runAnalysis);
-      return buildResponse({ trackId, status: 'analyzing', moderation: track.moderation, sha256, durationS, analysisCached: false });
+      let scheduled = false;
+      try {
+        afterResponse(runAnalysis);
+        scheduled = true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!/outside a request scope/i.test(msg)) {
+          logServerError('tracks:complete:after', err);
+        }
+      }
+      if (scheduled) {
+        return buildResponse({ trackId, status: 'analyzing', moderation: track.moderation, sha256, durationS, analysisCached: false });
+      }
     }
     await runAnalysis();
 

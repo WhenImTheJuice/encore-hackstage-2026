@@ -38,18 +38,39 @@ function clampClipWindow(
   requestedStartS: number,
   requestedDurationS: number,
   trackDurationS: number | null,
+  trimStartS: number | null = null,
+  trimEndS: number | null = null,
 ): { hookStartS: number; durationS: number; hookEndS: number } {
-  let hookStartS = Math.max(0, requestedStartS);
+  const rawDuration =
+    trackDurationS !== null && Number.isFinite(trackDurationS) && trackDurationS > 0
+      ? trackDurationS
+      : null;
+  let winStart =
+    trimStartS !== null && Number.isFinite(trimStartS) && trimStartS >= 0 ? trimStartS : 0;
+  let winEnd =
+    trimEndS !== null && Number.isFinite(trimEndS) && trimEndS > 0
+      ? rawDuration !== null
+        ? Math.min(trimEndS, rawDuration)
+        : trimEndS
+      : rawDuration;
+
+  if (winEnd !== null && winEnd - winStart < PLATFORM_LIMITS.UGC_MIN_CLIP_SECONDS) {
+    winStart = 0;
+    winEnd = rawDuration;
+  }
+
+  let hookStartS = Math.max(winStart, requestedStartS);
   let durationS = Math.min(
     PLATFORM_LIMITS.UGC_MAX_CLIP_SECONDS,
     Math.max(PLATFORM_LIMITS.UGC_MIN_CLIP_SECONDS, requestedDurationS),
   );
 
-  if (trackDurationS !== null && Number.isFinite(trackDurationS) && trackDurationS > 0) {
-    if (trackDurationS >= PLATFORM_LIMITS.UGC_MIN_CLIP_SECONDS) {
-      durationS = Math.min(durationS, trackDurationS);
-      if (hookStartS + durationS > trackDurationS) {
-        hookStartS = Math.max(0, trackDurationS - durationS);
+  if (winEnd !== null && winEnd > 0) {
+    const availableSpan = winEnd - winStart;
+    if (availableSpan >= PLATFORM_LIMITS.UGC_MIN_CLIP_SECONDS) {
+      durationS = Math.min(durationS, availableSpan);
+      if (hookStartS + durationS > winEnd) {
+        hookStartS = Math.max(winStart, winEnd - durationS);
       }
     } else {
       hookStartS = 0;
@@ -103,10 +124,26 @@ export async function POST(req: Request, context: RouteContext): Promise<Respons
       return jsonError(404, 'not_found', 'Fișierul audio al piesei lipsește din storage.');
     }
 
+    const trimRes = await query<{
+      trim_start_s: string | number | null;
+      trim_end_s: string | number | null;
+    }>('SELECT trim_start_s, trim_end_s FROM tracks WHERE id = $1', [track.id]);
+    const trimRow = trimRes.rows[0];
+    const trimStartS =
+      trimRow?.trim_start_s !== null && trimRow?.trim_start_s !== undefined
+        ? Number(trimRow.trim_start_s)
+        : null;
+    const trimEndS =
+      trimRow?.trim_end_s !== null && trimRow?.trim_end_s !== undefined
+        ? Number(trimRow.trim_end_s)
+        : null;
+
     const { hookStartS, durationS, hookEndS } = clampClipWindow(
       body.hookStartS ?? track.hook_start_s ?? 0,
       body.durationS,
       track.duration_s,
+      trimStartS,
+      trimEndS,
     );
 
     if (
@@ -133,11 +170,19 @@ export async function POST(req: Request, context: RouteContext): Promise<Respons
     const createdAt = insertRes.rows[0]?.created_at ?? new Date();
 
     const actor = access === 'dashboard' ? 'dashboard:ar' : `artist:${track.id}`;
-    const artistLabel = `${track.artist_stage_name} - ${track.title}`.slice(0, 120);
+    const artistLabel = track.artist_stage_name.trim().slice(0, 120) || 'Artist';
     const analysis = track.sha256 ? await getAnalysisBySha256(track.sha256) : null;
     const effectiveGenre = analysis?.manual_genre_override ?? analysis?.genre ?? null;
     const genreLabel = effectiveGenre ? GENRE_LABELS[effectiveGenre].slice(0, 60) : undefined;
     const trackTitle = track.title.trim().slice(0, 120) || undefined;
+    const normalizedCaption = body.caption.trim();
+    const aiCaptions = new Set<string>([
+      ...(analysis?.ugc_captions ?? []).map((c) => c.trim()),
+      ...(analysis?.candidate_hooks ?? []).map((h) => h.life_moment_caption.trim()),
+    ]);
+    const isAiCaption = analysis === null || aiCaptions.has(normalizedCaption);
+    // EU AI Act Art. 50: always display 'Generat de AI' when the caption was authored by AI.
+    const showAiBadge = isAiCaption ? true : (body.showAiBadge ?? false);
     let mp4Uploaded = false;
 
     try {
@@ -149,6 +194,7 @@ export async function POST(req: Request, context: RouteContext): Promise<Respons
           caption: body.caption,
           artistLabel,
           accentColor: body.accentColor,
+          showAiBadge,
           ...(trackTitle ? { trackTitle } : {}),
           ...(genreLabel ? { genreLabel } : {}),
         },

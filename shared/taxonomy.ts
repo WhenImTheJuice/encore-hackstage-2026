@@ -110,15 +110,15 @@ export type SourceKind = (typeof SOURCE_KINDS)[number];
 
 /** Regulation art. 9.1 compliant generic labels only. */
 export const SOURCE_KIND_LABELS: Readonly<Record<SourceKind, string>> = {
-  demo: 'Demo-uri',
-  talent_program: 'Programe de talente',
-  pre_release: 'Pre-release Label',
+  demo: 'Artiști noi',
+  talent_program: 'Din concursuri',
+  pre_release: 'Lansările noastre',
 };
 
 export const UPLOAD_SOURCE_LABELS: Readonly<Record<SourceKind, string>> = {
-  demo: 'Demo artist nesemnat',
-  talent_program: 'Program de talente',
-  pre_release: 'Pre-release Label',
+  demo: 'Artiști noi',
+  talent_program: 'Din concursuri',
+  pre_release: 'Lansările noastre',
 };
 
 export const DATA_ORIGINS = ['live_room', 'ticket', 'seed'] as const;
@@ -149,8 +149,8 @@ export const GAP_PRIORITIES = ['high', 'medium'] as const;
 export type GapPriority = (typeof GAP_PRIORITIES)[number];
 
 export const GAP_PRIORITY_LABELS: Readonly<Record<GapPriority, string>> = {
-  high: 'Prioritate mare (+15)',
-  medium: 'Prioritate medie (+8)',
+  high: 'Urgent',
+  medium: 'Normal',
 };
 
 export const GAP_PRIORITY_BONUS: Readonly<Record<GapPriority, number>> = {
@@ -177,6 +177,70 @@ export type BreakPollStatus = (typeof BREAK_POLL_STATUSES)[number];
 
 export const BREAK_POLL_DURATIONS_S = [30, 60, 90, 120] as const;
 
+export const BREAK_POLL_OPTION_MIN = 2 as const;
+export const BREAK_POLL_OPTION_MAX = 12 as const;
+
+export const ENERGY_TEMPLATES = ['rise', 'fall', 'wave', 'steady'] as const;
+export type EnergyTemplate = (typeof ENERGY_TEMPLATES)[number];
+
+export const ENERGY_TEMPLATE_LABELS: Readonly<Record<EnergyTemplate, string>> = {
+  rise: 'Urcă',
+  fall: 'Coboară',
+  wave: 'Val',
+  steady: 'Constant',
+};
+
+export const BREAK_POLL_MODES = ['single', 'playlist'] as const;
+export type BreakPollMode = (typeof BREAK_POLL_MODES)[number];
+
+export const BREAK_SCREEN_MODES = ['auto', 'vote', 'queue', 'sponsor', 'qr'] as const;
+export type BreakScreenMode = (typeof BREAK_SCREEN_MODES)[number];
+
+export const BREAK_REACTION_KINDS = ['more_energy', 'calmer', 'love'] as const;
+export type BreakReactionKind = (typeof BREAK_REACTION_KINDS)[number];
+
+export const BREAK_QUEUE_ITEM_STATUSES = ['queued', 'playing', 'played', 'skipped'] as const;
+export type BreakQueueItemStatus = (typeof BREAK_QUEUE_ITEM_STATUSES)[number];
+
+export const BREAK_QUEUE_ITEM_SOURCES = ['vote', 'dj', 'backup'] as const;
+export type BreakQueueItemSource = (typeof BREAK_QUEUE_ITEM_SOURCES)[number];
+
+export const AUDIO_EDIT_OPS = ['cut', 'replace_range', 'replace_all', 'revert'] as const;
+export type AudioEditOp = (typeof AUDIO_EDIT_OPS)[number];
+
+export const AUDIO_EDIT_STATUSES = ['preview', 'live', 'superseded', 'discarded', 'failed'] as const;
+export type AudioEditStatus = (typeof AUDIO_EDIT_STATUSES)[number];
+
+export const ARTIST_ROSTER_STATUSES = ['new', 'watching', 'talking', 'signed', 'not_now'] as const;
+export type ArtistRosterStatus = (typeof ARTIST_ROSTER_STATUSES)[number];
+
+export const QR_TARGETS = ['vote', 'break', 'pass', 'demo_claim'] as const;
+export type QrTarget = (typeof QR_TARGETS)[number];
+
+export const FAN_AVATAR_COLORS = ['pink', 'green', 'gold', 'cyan', 'violet', 'white'] as const;
+export type FanAvatarColor = (typeof FAN_AVATAR_COLORS)[number];
+
+export const FAN_BADGE_IDS = [
+  'first_wave',
+  'formed_taste',
+  'live_stage',
+  'discoverer',
+  'curator',
+  'supporter',
+] as const;
+export type FanBadgeId = (typeof FAN_BADGE_IDS)[number];
+
+export const ARTIST_SOCIAL_KEYS = [
+  'instagram',
+  'tiktok',
+  'spotify',
+  'apple_music',
+  'youtube',
+  'soundcloud',
+  'website',
+] as const;
+export type ArtistSocialKey = (typeof ARTIST_SOCIAL_KEYS)[number];
+
 export const DEFAULT_BREAK_SPONSOR_LABEL =
   'Break oferit de Scena Sonora Partner (fictiv)';
 
@@ -192,13 +256,13 @@ export interface CatalogGapDefinition {
   active: boolean;
 }
 
-/** Three editable default gaps shown in the Catalog Gap Radar on first load. */
+/** Three editable default needs shown in Inbox on first load. */
 export const DEFAULT_CATALOG_GAPS: readonly CatalogGapDefinition[] = [
   {
     id: 'gap-female-rnb-trap-ro',
     label: 'Voce feminină R&B/Trap în română',
     description:
-      'Gol prioritar de catalog pentru voci feminine R&B/Soul sau Trap cu versuri în română.',
+      'Voci feminine R&B/Soul sau Trap cu versuri în română.',
     genres: ['rnb_soul', 'trap'],
     languages: ['ro', 'ro_en'],
     vocals: ['female'],
@@ -210,7 +274,7 @@ export const DEFAULT_CATALOG_GAPS: readonly CatalogGapDefinition[] = [
     id: 'gap-house-electronic-festiv-summer',
     label: 'House/Electronic festiv pentru scenele de vară',
     description:
-      'Piese House, Techno sau Electronic cu energie festivă pentru scenele mari de festival.',
+      'Piese House, Techno sau Electronic cu energie de vară pentru scenele mari de festival.',
     genres: ['house', 'electronic_experimental', 'techno'],
     languages: [],
     vocals: [],
@@ -222,7 +286,7 @@ export const DEFAULT_CATALOG_GAPS: readonly CatalogGapDefinition[] = [
     id: 'gap-indie-alternativ-melancolic',
     label: 'Indie/Alternativ melancolic',
     description:
-      'Piese Indie/Alternativ cu atmosferă melancolică pentru playlisturi editoriale și live.',
+      'Piese Indie/Alternativ cu atmosferă melancolică pentru seară și live.',
     genres: ['indie_alternativ'],
     languages: [],
     vocals: [],

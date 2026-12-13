@@ -15,13 +15,15 @@ import {
 } from '@/server/encore/common';
 import { handle, HttpError } from '@/server/encore/http';
 import { linksForTracks } from '@/server/encore/library';
-import { jsonOk } from '@/server/security/api-response';
+import { enforceRateLimit, jsonOk } from '@/server/security/api-response';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
   return handle('artists:public', async () => {
+    const limited = enforceRateLimit(req, 'artists:public', 180, 60_000);
+    if (limited) return limited;
     const { id } = await ctx.params;
     if (!isUuid(id)) throw new HttpError(404, 'Artistul nu există.');
     const a = await query<{ id: string; stage_name: string; bio: string | null; avatar_key: string | null; banner_key: string | null }>(

@@ -20,6 +20,7 @@ export interface Capture {
   start: () => Promise<StartResult>;
   setInput: (i: VizInput) => void;
   song: () => HTMLAudioElement | null;
+  setVolume?: (v: number) => void;
 }
 
 export interface Src {
@@ -47,12 +48,16 @@ export interface Snap {
   error: string | null;
   /** true while Atri's analyser is hearing the element (sphere reacts) */
   live: boolean;
+  volume: number;
+  muted: boolean;
 }
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
 /** AudioWorklet (Atri's analyser) only exists on https / localhost. Phones on the LAN use plain http. */
 const canWorklet = () => typeof window !== "undefined" && window.isSecureContext && "AudioWorkletNode" in window;
+
+type AutoplayAudio = HTMLAudioElement & { __autoplayBlocked?: boolean };
 
 class Engine {
   private cap: Capture | null = null;
@@ -64,8 +69,24 @@ class Engine {
   private raf = 0;
   private src: Src | null = null;
   private pending: (() => void) | null = null;
+  private seekClean: (() => void) | null = null;
+  private playGen = 0;
+  private userPaused = false;
+  private lastVolume = 1;
   private subs = new Set<() => void>();
-  snap: Snap = { key: null, playing: false, loading: false, meta: null, duration: 15, endedKey: null, error: null, live: false };
+  private timeSubs = new Set<() => void>();
+  snap: Snap = {
+    key: null,
+    playing: false,
+    loading: false,
+    meta: null,
+    duration: 15,
+    endedKey: null,
+    error: null,
+    live: false,
+    volume: 1,
+    muted: false,
+  };
 
   subscribe = (f: () => void) => {
     this.subs.add(f);
@@ -73,33 +94,152 @@ class Engine {
       this.subs.delete(f);
     };
   };
+  subscribeTime = (f: () => void) => {
+    this.timeSubs.add(f);
+    return () => {
+      this.timeSubs.delete(f);
+    };
+  };
+  private notifyTime() {
+    this.timeSubs.forEach((f) => f());
+  }
   private emit(p: Partial<Snap>) {
     this.snap = { ...this.snap, ...p };
     this.subs.forEach((f) => f());
   }
 
+  private effectiveVolume(): number {
+    return this.snap.muted ? 0 : this.snap.volume;
+  }
+
+  private applyVolume() {
+    const v = this.effectiveVolume();
+    if (this.el && this.el === this.plain) {
+      this.plain.volume = v;
+      this.plain.muted = this.snap.muted;
+      return;
+    }
+    if (this.cap?.setVolume) {
+      this.cap.setVolume(v);
+      if (this.el) {
+        this.el.volume = 1;
+        this.el.muted = false;
+      }
+    } else if (this.el) {
+      this.el.volume = v;
+      this.el.muted = this.snap.muted;
+    }
+  }
+
+  private clearPendingSeek() {
+    this.seekClean?.();
+    this.seekClean = null;
+  }
+
+  private seekTo(el: HTMLAudioElement, target: number, endS: number, force: boolean) {
+    this.clearPendingSeek();
+    const needsSeek = () =>
+      force ? Math.abs(el.currentTime - target) > 0.15 : el.currentTime < target - 0.15 || el.currentTime >= endS;
+
+    const apply = () => {
+      if (this.el !== el) {
+        this.clearPendingSeek();
+        return;
+      }
+      if (el.readyState < 1) return;
+      try {
+        if (needsSeek()) el.currentTime = target;
+        this.clearPendingSeek();
+        this.notifyTime();
+      } catch {}
+    };
+
+    if (el.readyState >= 1) {
+      apply();
+      if (!this.seekClean) return;
+    }
+    el.addEventListener("loadedmetadata", apply);
+    el.addEventListener("canplay", apply);
+    this.seekClean = () => {
+      el.removeEventListener("loadedmetadata", apply);
+      el.removeEventListener("canplay", apply);
+    };
+  }
+
+  private startPlay(el: HTMLAudioElement, stopOnAutoplayBlock: boolean) {
+    this.userPaused = false;
+    (el as AutoplayAudio).__autoplayBlocked = false;
+    const myGen = this.playGen;
+    void el.play().then(
+      () => {
+        if (this.el !== el || this.playGen !== myGen) return;
+        if (!el.paused) {
+          this.emit({ playing: true, loading: false, error: null });
+          if (el === this.plain) this.levels();
+        }
+      },
+      (err: unknown) => {
+        if (this.el !== el || this.playGen !== myGen) return;
+        const name = (err as { name?: string } | null)?.name;
+        if (name === "AbortError") return;
+        if (name === "NotAllowedError") {
+          if (stopOnAutoplayBlock) this.stop();
+          else this.emit({ playing: false, loading: false });
+          return;
+        }
+        this.emit({ playing: false, loading: false });
+      },
+    );
+  }
+
   attach(c: Capture) {
     this.cap = c;
+    this.applyVolume();
     const p = this.pending;
     this.pending = null;
     p?.();
   }
+  detach(c?: Capture) {
+    if (c && this.cap !== c) return;
+    this.cap = null;
+    this.capActive = false;
+    if (this.el && this.el !== this.plain) {
+      this.unbind();
+      if (this.snap.playing || this.snap.live) this.emit({ playing: false, loading: false, live: false });
+    }
+  }
   setCaptureActive(active: boolean) {
     this.capActive = active;
     if (this.el === this.plain) return;
-    this.emit({ live: active && this.el !== null });
-    if (!active && this.el && this.el !== this.plain) {
+    if (active) {
+      const s = this.cap?.song();
+      if (s && this.el !== s && this.snap.key && this.src) {
+        this.bind(s);
+        this.applyVolume();
+      }
+      this.emit({ live: this.el !== null });
+      return;
+    }
+    this.emit({ live: false });
+    if (this.el && this.el !== this.plain) {
       this.unbind();
-      if (this.snap.playing) this.emit({ playing: false });
+      if (this.snap.playing || this.snap.loading) this.emit({ playing: false, loading: false });
     }
   }
 
   private handlers: [string, () => void][] = [
-    ["playing", () => this.emit({ playing: true, loading: false, error: null })],
+    [
+      "playing",
+      () => {
+        this.userPaused = false;
+        this.emit({ playing: true, loading: false, error: null });
+        if (this.el === this.plain) this.levels();
+      },
+    ],
     [
       "pause",
       () => {
-        const done = Boolean(this.src && this.el && this.el.currentTime >= this.src.endS - 0.3);
+        const done = !this.userPaused && Boolean(this.src && this.el && this.el.currentTime >= this.src.endS - 0.3);
         this.emit({ playing: false, loading: false, endedKey: done ? this.snap.key : this.snap.endedKey });
       },
     ],
@@ -107,11 +247,21 @@ class Engine {
     [
       "timeupdate",
       () => {
-        if (this.src && this.el && this.el.currentTime >= this.src.endS) this.el.pause();
+        if (this.src && this.el && this.el.currentTime >= this.src.endS) {
+          this.userPaused = false;
+          this.el.pause();
+        }
       },
     ],
+    ["seeked", () => this.notifyTime()],
     ["ended", () => this.emit({ playing: false, loading: false, endedKey: this.snap.key })],
     ["error", () => this.emit({ playing: false, loading: false, error: "media" })],
+    [
+      "encore:autoplay-blocked",
+      () => {
+        this.stop();
+      },
+    ],
   ];
   private bind(el: HTMLAudioElement) {
     if (this.el === el) return;
@@ -121,6 +271,7 @@ class Engine {
     this.emit({ live: el === this.plain ? this.analyser !== null : this.capActive });
   }
   private unbind() {
+    this.clearPendingSeek();
     if (!this.el) return;
     for (const [ev, fn] of this.handlers) this.el.removeEventListener(ev, fn);
     this.el = null;
@@ -128,18 +279,26 @@ class Engine {
 
   /** Call from a tap/click (starts the audio context on iOS). */
   play(key: string, src: Src, meta: PlayerMeta, from?: number) {
+    const duration = Math.max(1, src.endS - src.startS);
+    const offset = from !== undefined ? clamp(from, 0, Math.max(0, duration - 0.1)) : 0;
+    const targetStart = src.startS + offset;
     const el = this.el;
     if (this.snap.key === key && el && this.src) {
-      if (from !== undefined) el.currentTime = this.src.startS + from;
-      else if (el.currentTime >= this.src.endS - 0.25) el.currentTime = this.src.startS;
-      void el.play().catch(() => {});
+      this.userPaused = false;
+      this.emit({ endedKey: null, error: null });
+      if (from !== undefined) this.seekTo(el, targetStart, this.src.endS, true);
+      else if (el.currentTime >= this.src.endS - 0.25) this.seekTo(el, this.src.startS, this.src.endS, true);
+      this.applyVolume();
+      this.startPlay(el, false);
       return;
     }
+    this.userPaused = false;
+    const playGen = ++this.playGen;
     this.src = src;
-    const url = `${src.url}#t=${src.startS.toFixed(2)},${src.endS.toFixed(2)}`;
-    this.emit({ key, meta, loading: true, playing: false, endedKey: null, error: null, duration: Math.max(1, src.endS - src.startS) });
+    const url = `${src.url}#t=${targetStart.toFixed(2)},${src.endS.toFixed(2)}`;
+    this.emit({ key, meta, loading: true, playing: false, endedKey: null, error: null, duration });
     if (!canWorklet()) {
-      this.playPlain(url);
+      this.playPlain(url, targetStart, src.endS, from !== undefined);
       return;
     }
     if (!this.cap) {
@@ -149,30 +308,46 @@ class Engine {
     const song = this.cap.song();
     if (this.capActive && song) {
       this.bind(song);
+      this.applyVolume();
       song.src = url;
-      try {
-        song.currentTime = src.startS;
-      } catch {}
-      void song.play().catch(() => this.emit({ loading: false }));
+      this.seekTo(song, targetStart, src.endS, from !== undefined);
+      this.startPlay(song, true);
       return;
     }
-    this.cap.setInput({ kind: "file", url, name: key, loop: false, volume: 1 });
+    this.cap.setInput({ kind: "file", url, name: key, loop: false, volume: this.effectiveVolume() });
     void this.cap.start().then((r) => {
-      if (this.snap.key !== key) return;
-      const s = this.cap?.song();
-      if (r.ok && s) {
-        this.bind(s);
-        if (!s.paused) this.emit({ playing: true, loading: false });
+      const s = this.cap?.song() as AutoplayAudio | null;
+      if (this.playGen !== playGen || this.snap.key !== key) {
+        s?.pause();
         return;
       }
-      this.playPlain(url);
+      if (r.ok && s) {
+        if (s.__autoplayBlocked) {
+          this.stop();
+          return;
+        }
+        this.bind(s);
+        this.applyVolume();
+        this.seekTo(s, targetStart, src.endS, from !== undefined);
+        if (!s.paused) {
+          this.emit({ playing: true, loading: false, error: null });
+        } else {
+          this.startPlay(s, true);
+        }
+        return;
+      }
+      this.playPlain(url, targetStart, src.endS, from !== undefined);
     });
   }
 
   /** Plain <audio> + a Web Audio analyser that feeds the sphere's levels (no worklet needed). */
-  private playPlain(url: string) {
-    const plain = (this.plain ??= new Audio());
-    plain.preload = "auto";
+  private playPlain(url: string, targetStart: number, endS: number, explicitFrom: boolean) {
+    if (!this.plain) {
+      this.plain = new Audio();
+      this.plain.crossOrigin = "anonymous";
+      this.plain.preload = "auto";
+    }
+    const plain = this.plain;
     if (!this.plainCtx) {
       try {
         const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -190,8 +365,10 @@ class Engine {
     }
     void this.plainCtx?.resume().catch(() => {});
     this.bind(plain);
+    this.applyVolume();
     plain.src = url;
-    void plain.play().catch(() => this.emit({ loading: false }));
+    this.seekTo(plain, targetStart, endS, explicitFrom);
+    this.startPlay(plain, true);
     this.levels();
   }
 
@@ -247,6 +424,18 @@ class Engine {
         L.treble *= 0.9;
         L.level *= 0.9;
         L.beatEnergy = (L.beatEnergy ?? 0) * 0.9;
+        if (L.level < 0.002 && L.bass < 0.002 && L.mid < 0.002 && L.treble < 0.002) {
+          L.bass = 0;
+          L.mid = 0;
+          L.treble = 0;
+          L.level = 0;
+          L.beatEnergy = 0;
+          L.punchBass = 0;
+          L.punchLevel = 0;
+          L.dynamics = 0;
+          this.raf = 0;
+          return;
+        }
       }
       this.raf = requestAnimationFrame(tick);
     };
@@ -255,24 +444,84 @@ class Engine {
 
   time(): number {
     if (!this.el || !this.src) return 0;
+    if (!this.el.paused && this.el.currentTime >= this.src.endS) {
+      this.userPaused = false;
+      this.el.pause();
+    }
     return clamp(this.el.currentTime - this.src.startS, 0, this.snap.duration);
   }
+  seek(relS: number) {
+    if (!this.el || !this.src) return;
+    const rel = clamp(Number.isFinite(relS) ? relS : 0, 0, this.snap.duration);
+    const target = this.src.startS + rel;
+    this.seekTo(this.el, target, this.src.endS, true);
+    if (this.snap.endedKey && rel < this.snap.duration - 0.1) {
+      this.emit({ endedKey: null });
+    }
+    this.notifyTime();
+  }
+  setVolume(v: number) {
+    const vol = clamp(Number.isFinite(v) ? v : 1, 0, 1);
+    if (vol > 0) this.lastVolume = vol;
+    this.emit({ volume: vol, muted: vol === 0 });
+    this.applyVolume();
+  }
+  toggleMute() {
+    if (this.snap.muted) {
+      const vol = this.snap.volume > 0 ? this.snap.volume : this.lastVolume > 0 ? this.lastVolume : 1;
+      this.emit({ muted: false, volume: vol });
+    } else {
+      if (this.snap.volume > 0) this.lastVolume = this.snap.volume;
+      this.emit({ muted: true });
+    }
+    this.applyVolume();
+  }
+  replayCurrent() {
+    if (!this.src || !this.snap.key) return;
+    this.userPaused = false;
+    this.emit({ endedKey: null, error: null });
+    if (this.el) {
+      this.seekTo(this.el, this.src.startS, this.src.endS, true);
+      this.applyVolume();
+      this.startPlay(this.el, false);
+      this.notifyTime();
+      return;
+    }
+    if (this.snap.meta) {
+      this.play(this.snap.key, this.src, this.snap.meta, 0);
+    }
+  }
   pause() {
+    this.userPaused = true;
     this.el?.pause();
   }
   resume() {
     if (!this.el || !this.src) return;
-    if (this.el.currentTime >= this.src.endS - 0.25) this.el.currentTime = this.src.startS;
-    void this.el.play().catch(() => {});
+    this.userPaused = false;
+    if (this.el.currentTime >= this.src.endS - 0.25) {
+      this.seekTo(this.el, this.src.startS, this.src.endS, true);
+      this.emit({ endedKey: null });
+    }
+    this.applyVolume();
+    this.startPlay(this.el, false);
   }
   toggle() {
     if (this.snap.playing) this.pause();
     else this.resume();
   }
   stop() {
+    this.playGen++;
     this.pending = null;
+    this.clearPendingSeek();
+    this.userPaused = true;
     this.el?.pause();
+    this.cap?.song()?.pause();
+    if (this.raf) {
+      cancelAnimationFrame(this.raf);
+      this.raf = 0;
+    }
     this.src = null;
+    this.userPaused = false;
     this.emit({ key: null, meta: null, playing: false, loading: false, endedKey: null, error: null });
   }
 }
@@ -294,15 +543,20 @@ export function usePlayTime(key: string | null): number {
       setT(0);
       return;
     }
-    setT(engine.time());
-    if (!snap.playing) return;
+    const sync = () => setT(engine.time());
+    sync();
+    const unsub = engine.subscribeTime(sync);
+    if (!snap.playing) return unsub;
     let raf = 0;
     const loop = () => {
       setT(engine.time());
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      unsub();
+      cancelAnimationFrame(raf);
+    };
   }, [active, snap.playing, snap.key, snap.endedKey]);
   return active ? t : 0;
 }

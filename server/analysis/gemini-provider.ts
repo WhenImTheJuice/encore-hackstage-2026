@@ -54,14 +54,18 @@ export interface GeminiProviderOptions {
  * time limit. Gemini hears audio at ~16 kbps, so a mono 16 kHz MP3 at 48 kbps loses nothing for the
  * analysis and is 20-60x smaller. Falls back to the original bytes if ffmpeg is missing or fails.
  */
-async function compactForGemini(buf: Buffer): Promise<{ buf: Buffer; mime: string } | null> {
+async function compactForGemini(
+  buf: Buffer,
+  signal?: AbortSignal,
+): Promise<{ buf: Buffer; mime: string } | null> {
+  if (signal?.aborted) return null;
   const bin = process.env.FFMPEG_BIN?.trim() || 'ffmpeg';
   const { execFile } = await import('node:child_process');
   return new Promise((resolve) => {
     const child = execFile(
       bin,
       ['-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-vn', '-ac', '1', '-ar', '16000', '-b:a', '48k', '-f', 'mp3', 'pipe:1'],
-      { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024, timeout: 20_000 },
+      { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024, timeout: 20_000, signal },
       (err, stdout) => {
         const out = stdout as unknown as Buffer;
         if (err || !out || out.length < 1024 || out.length >= buf.length) return resolve(null);
@@ -368,7 +372,7 @@ export class GeminiAudioAnalysisProvider implements AudioAnalysisProvider {
 
     const runRequest = async (): Promise<AudioAnalysisResult> => {
       let audioPart: Part;
-      const compact = this.compactAudio ? await compactForGemini(input.audioBuffer) : null;
+      const compact = this.compactAudio ? await compactForGemini(input.audioBuffer, controller.signal) : null;
       const audioBytes = compact?.buf ?? input.audioBuffer;
       const audioMime = compact?.mime ?? mimeType;
 

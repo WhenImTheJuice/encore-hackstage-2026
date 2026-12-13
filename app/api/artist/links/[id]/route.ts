@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { query } from '@/server/db/client';
 import { currentArtistId, isUuid } from '@/server/encore/common';
 import { body, handle, HttpError } from '@/server/encore/http';
-import { jsonOk } from '@/server/security/api-response';
+import { enforceRateLimit, jsonOk } from '@/server/security/api-response';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -18,6 +18,8 @@ async function owner(req: Request, id: string): Promise<string> {
 /** Attach the link to one of the artist's songs (or detach with null). */
 export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
   return handle('artist:links:patch', async () => {
+    const limited = enforceRateLimit(req, 'artist:links:patch', 60, 60_000);
+    if (limited) return limited;
     const { id } = await ctx.params;
     const artistId = await owner(req, id);
     const input = await body(req, z.object({ trackId: z.string().nullable() }));
@@ -33,6 +35,8 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
 
 export async function DELETE(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
   return handle('artist:links:delete', async () => {
+    const limited = enforceRateLimit(req, 'artist:links:delete', 60, 60_000);
+    if (limited) return limited;
     const { id } = await ctx.params;
     await owner(req, id);
     await query('DELETE FROM artist_links WHERE id = $1', [id]);

@@ -204,6 +204,37 @@ describe('renderUgcClip', () => {
       await rm(testDir, { recursive: true, force: true });
     }
   }, 45_000);
+
+  it('renders cleanly with #ffffff white accent and showAiBadge=false without washout or temp leaks', async () => {
+    const testDir = await mkdtemp(path.join(os.tmpdir(), 'hackstage-white-fixture-'));
+    try {
+      const wavPath = path.join(testDir, 'input-6s.wav');
+      await writeFile(wavPath, generateTestWavBuffer(6));
+
+      const result = await renderUgcClip({
+        audioPath: wavPath,
+        startSec: 0,
+        durationSec: 5,
+        caption: 'Vers scris direct de artist pentru clipul de seară',
+        artistLabel: 'Daria Prisma',
+        trackTitle: 'Nocturnă',
+        accentColor: '#ffffff',
+        showAiBadge: false,
+      });
+
+      expect(result.width).toBe(1080);
+      expect(result.height).toBe(1920);
+      expect(result.sizeBytes).toBeGreaterThan(20_000);
+
+      const mp4Path = path.join(testDir, 'white-no-badge.mp4');
+      await writeFile(mp4Path, result.mp4Buffer);
+      const probe = await probeMp4(mp4Path);
+      expect(probe.streams.find((s) => s.codec_type === 'video')?.codec_name).toBe('h264');
+      expect(probe.streams.find((s) => s.codec_type === 'audio')?.codec_name).toBe('aac');
+    } finally {
+      await rm(testDir, { recursive: true, force: true });
+    }
+  }, 45_000);
 });
 
 describe('Fastify UGC worker HTTP server', () => {

@@ -58,6 +58,14 @@ function normalizeFilterInput(raw: Record<string, unknown>): Record<string, unkn
   return out;
 }
 
+const NormalizedPostFiltersSchema = z.preprocess(
+  (raw) =>
+    raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? normalizeFilterInput(raw as Record<string, unknown>)
+      : raw,
+  ExtendedDashboardFiltersSchema,
+);
+
 async function respond(filters: ExtendedDashboardFilters): Promise<Response> {
   const { tracks: rawTracks, total } = await listDashboardTracks(filters, {
     signUrls: true,
@@ -154,7 +162,7 @@ export async function POST(req: Request): Promise<Response> {
     const limited = enforceRateLimit(req, 'dashboard-tracks', 240, 60_000);
     if (limited) return limited;
 
-    const parsed = await parseJsonBody(req, ExtendedDashboardFiltersSchema, { allowEmpty: true, maxBytes: 256 * 1024 });
+    const parsed = await parseJsonBody(req, NormalizedPostFiltersSchema, { allowEmpty: true, maxBytes: 256 * 1024 });
     if (!parsed.ok) return parsed.response;
     return respond(parsed.data);
   });

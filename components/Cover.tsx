@@ -1,5 +1,6 @@
+"use client";
 // Procedural artwork: every track gets a stable gradient + motif from its seed.
-import type { CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { rng } from "@/lib/util";
 
 export const PALETTES: [string, string, string][] = [
@@ -58,12 +59,17 @@ export function Cover({
   /** A real picture (artist upload / platform artwork) replaces the generated art. */
   src?: string | null;
 }) {
+  const [broken, setBroken] = useState(false);
+  useEffect(() => {
+    setBroken(false);
+  }, [src]);
+
   const r = rng(seed + 11);
-  if (src)
+  if (src && !broken)
     return (
       <div className={`cover has-img ${className}`} style={{ width: size, height: size, borderRadius: radius, ...coverStyle(seed), ...style }} aria-hidden>
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={src} alt="" draggable={false} loading="lazy" onError={(e) => (e.currentTarget.style.display = "none")} />
+        <img src={src} alt="" draggable={false} loading="lazy" onError={() => setBroken(true)} />
       </div>
     );
   const motif = MOTIFS[Math.floor(r() * MOTIFS.length)];

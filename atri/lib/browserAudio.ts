@@ -102,6 +102,7 @@ export function devSongName(): string | null {
 /* HACKATHON: the song you picked, as an <audio> element the worklet hears (like devSong below) and you hear too */
 function fileSong(i: Extract<VizInput, { kind: 'file' }>): HTMLAudioElement {
   const el = new Audio()
+  el.crossOrigin = 'anonymous'
   el.loop = i.loop ?? true
   el.preload = 'auto'
   el.src = i.url
@@ -556,9 +557,21 @@ export function useBrowserAudio(audioRef: MutableRefObject<AudioLevels>) {
     node.connect(mute)
     mute.connect(ctx.destination)      // pumps the graph; gain 0 = no echo
     if (song) {
-      // a page nobody has clicked yet may not start sound: the first click anywhere does it
-      const go = () => { void ctx.resume().catch(() => {}); void song.play().catch(() => {}) }
-      song.play().catch(() => window.addEventListener('pointerdown', go, { once: true }))
+      if (want.kind === 'file') {
+        void ctx.resume().catch(() => {})
+        ;(song as any).__autoplayBlocked = false
+        song.play().catch((e: any) => {
+          if (e?.name === 'NotAllowedError') {
+            ;(song as any).__autoplayBlocked = true
+            try { song.pause() } catch {}
+            song.dispatchEvent(new CustomEvent('encore:autoplay-blocked'))
+          }
+        })
+      } else {
+        // a page nobody has clicked yet may not start sound: the first click anywhere does it
+        const go = () => { void ctx.resume().catch(() => {}); void song.play().catch(() => {}) }
+        song.play().catch(() => window.addEventListener('pointerdown', go, { once: true }))
+      }
     }
 
     // beat CONTINUITY across re-shares: the sphere diffs the beat counter,
@@ -696,7 +709,7 @@ export function useBrowserAudio(audioRef: MutableRefObject<AudioLevels>) {
       const hear = performance.now() - soundAt < 60_000
       if (hear !== held) { held = hear; tellShell(hear) }
       const idle = performance.now() - lastFrameAt
-      if (idle > 8000) {
+      if (idle > 8000 && !(want.kind === 'file' && song?.paused)) {
         clearInterval(wd)
         void start()               // stop() inside start() invalidates this attempt
         return

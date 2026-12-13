@@ -52,7 +52,7 @@ export async function POST(req: Request): Promise<Response> {
 
   return jsonOk(
     { authenticated: true, actor },
-    { headers: { 'Set-Cookie': createDashboardCookieHeader(actor) } },
+    { headers: { 'Set-Cookie': createDashboardCookieHeader(actor, req) } },
   );
 }
 
@@ -66,5 +66,5 @@ export async function GET(req: Request): Promise<Response> {
 export async function DELETE(req: Request): Promise<Response> {
   const limited = enforceRateLimit(req, 'dashboard:auth:delete', 30, 60_000);
   if (limited) return limited;
-  return jsonOk({ authenticated: false }, { headers: { 'Set-Cookie': clearDashboardCookieHeader() } });
+  return jsonOk({ authenticated: false }, { headers: { 'Set-Cookie': clearDashboardCookieHeader(req) } });
 }

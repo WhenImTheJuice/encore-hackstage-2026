@@ -64,8 +64,9 @@ export function verifySignedToken<T extends Record<string, unknown> = Record<str
   const [payloadPart, signaturePart] = parts as [string, string];
   if (!/^[A-Za-z0-9_-]+$/.test(payloadPart) || !/^[A-Za-z0-9_-]+$/.test(signaturePart)) return null;
 
-  const expected = Buffer.from(sign(payloadPart, secret), 'base64url');
-  const provided = Buffer.from(signaturePart, 'base64url');
+  const expectedSig = sign(payloadPart, secret);
+  const expected = Buffer.from(expectedSig, 'utf8');
+  const provided = Buffer.from(signaturePart, 'utf8');
   if (expected.length !== provided.length || !timingSafeEqual(expected, provided)) return null;
 
   let payload: unknown;
@@ -134,6 +135,21 @@ function serializeCookie(name: string, value: string, opts: CookieOptions): stri
   if (opts.maxAgeSeconds <= 0) parts.push('Expires=Thu, 01 Jan 1970 00:00:00 GMT');
   if (isSecureDeployment(opts.req)) parts.push('Secure');
   return parts.join('; ');
+}
+
+export function clearCookieHeader(
+  name: string,
+  opts: { sameSite?: 'Strict' | 'Lax'; req?: HeaderCarrier } = {},
+): string {
+  return serializeCookie(name, '', {
+    maxAgeSeconds: 0,
+    sameSite: opts.sameSite ?? 'Lax',
+    req: opts.req,
+  });
+}
+
+export function clearArtistTracksCookieHeader(req?: HeaderCarrier): string {
+  return clearCookieHeader(ARTIST_TRACKS_COOKIE, { sameSite: 'Lax', req });
 }
 
 /* -------------------------------------------------------------------------- */

@@ -77,7 +77,13 @@ export function parseLink(raw: string): ParsedLink | null {
     const [, cc, kind, slug, id] = m as unknown as [string, string, string, string, string];
     const songId = u.searchParams.get('i');
     const safeSong = songId && /^\d+$/.test(songId) ? songId : null;
-    const path = `/${cc}/${kind}/${encodeURIComponent(decodeURIComponent(slug))}/${id}`;
+    let decodedSlug: string;
+    try {
+      decodedSlug = decodeURIComponent(slug);
+    } catch {
+      return null;
+    }
+    const path = `/${cc}/${kind}/${encodeURIComponent(decodedSlug)}/${id}`;
     const qs = safeSong ? `?i=${safeSong}` : '';
     const lookupId = safeSong ?? (/^\d+$/.test(id) ? id : null);
     return {

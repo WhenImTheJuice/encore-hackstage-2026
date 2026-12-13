@@ -1,8 +1,8 @@
 "use client";
 // Blind 15 s listening on the real backend: no title, artist or counts before the vote.
-// The heart unlocks when the whole 15 s hook has played (the server separately confirms 10 s: anti-cheat).
+// The heart unlocks cleanly at 10 s once the server confirms the listen.
 // A like saves the full song to the fan's Favorites playlist.
-import { Check, ChevronRight, Heart, Lock, SlidersHorizontal, Ticket } from "lucide-react";
+import { Check, ChevronRight, Heart, SlidersHorizontal, Ticket } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { HeartGlyph, NextGlyph, PauseGlyph, PlayGlyph } from "@/components/Icons";
@@ -18,11 +18,12 @@ import { actions, useAppState, useCopy } from "@/lib/store";
 import type { FeedItem, VoteResponse } from "@/shared/contracts";
 
 const UNLOCK_S = 10;
+const MAX_MEDIA_RETRIES = 2;
 type Phase = "loading" | "track" | "exhausted" | "error";
 
 export default function VotePage() {
   const t = useCopy();
-  const { lang } = useAppState();
+  const { lang, fan } = useAppState();
   const [phase, setPhase] = useState<Phase>("loading");
   const [item, setItem] = useState<FeedItem | null>(null);
   const [remaining, setRemaining] = useState(0);
@@ -30,14 +31,19 @@ export default function VotePage() {
   const [qualified, setQualified] = useState(false);
   const [reveal, setReveal] = useState<(VoteResponse & { artistId: string | null }) | null>(null);
   const [genresOpen, setGenresOpen] = useState(false);
-  const { fan } = useAppState();
   const taste = useRef(fan.taste);
   taste.current = fan.taste;
+  const tasteAtOpen = useRef<string>("");
   const [nope, setNope] = useState(0);
   const [shaking, setShaking] = useState(false);
   const [burst, setBurst] = useState(0);
   const startedFor = useRef<string | null>(null);
   const reported = useRef<string | null>(null);
+  const heardIds = useRef<Set<string>>(new Set());
+  const votingRef = useRef(false);
+  const loadingRef = useRef(false);
+  const errorRetriesRef = useRef(0);
+  const qualifyRunRef = useRef(0);
 
   const key = item ? `feed:${item.trackId}` : null;
   const p = usePlayer();
@@ -87,30 +93,48 @@ export default function VotePage() {
   }, []);
 
   // Ask the server to qualify the listen once 10 s have really played.
+  // Also retries cleanly when playback resumes after a pause.
+  const reached10s = time >= UNLOCK_S || ended;
   useEffect(() => {
-    if (!item || qualified || voted || !started || (time < UNLOCK_S && !ended)) return;
+    if (!item || qualified || voted || !started || !reached10s) return;
+    const runId = ++qualifyRunRef.current;
     let alive = true;
     let tries = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
     const attempt = () => {
+      if (!alive || qualifyRunRef.current !== runId) return;
       api
         .listenQualify(item.trackId)
-        .then(() => alive && setQualified(true))
+        .then(() => {
+          if (alive && qualifyRunRef.current === runId) setQualified(true);
+        })
         .catch((e: ApiError) => {
-          if (alive && e.status === 409 && tries++ < 8) setTimeout(attempt, 600);
+          if (alive && qualifyRunRef.current === runId && e.status === 409 && tries++ < 12) {
+            timer = setTimeout(attempt, 600);
+          }
         });
     };
     attempt();
     return () => {
       alive = false;
+      if (timer) clearTimeout(timer);
     };
-  }, [item, qualified, voted, started, time >= UNLOCK_S || ended]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [item, qualified, voted, started, reached10s, playing]);
 
   useEffect(() => {
     if (ended && item) {
       report(item.trackId, hookLen, true);
-      actions.fanHeard();
+      if (!heardIds.current.has(item.trackId)) {
+        heardIds.current.add(item.trackId);
+        actions.fanHeard();
+      }
     }
-  }, [ended]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ended, item, hookLen, report]);
+
+  // Reset media error counter once audio actually plays cleanly.
+  useEffect(() => {
+    if (playing) errorRetriesRef.current = 0;
+  }, [playing]);
 
   // Report where the listener left if the tab is hidden or the page closes.
   const last = useRef<{ id: string; at: number } | null>(null);
@@ -127,12 +151,18 @@ export default function VotePage() {
     };
   }, [report]);
 
-  // A dead media link (e.g. the page sat open for over an hour): fetch a fresh item and say so.
+  // A dead media link: retry up to MAX_MEDIA_RETRIES times before showing error state.
   useEffect(() => {
     if (!p.error || p.key !== key) return;
     engine.stop();
     startedFor.current = null;
-    toast(t.common.retry);
+    if (errorRetriesRef.current >= MAX_MEDIA_RETRIES) {
+      setPhase("error");
+      toast(t.common.error, "err");
+      return;
+    }
+    errorRetriesRef.current += 1;
+    toast(t.common.retry, "err");
     void load();
   }, [p.error]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -149,15 +179,42 @@ export default function VotePage() {
     else engine.toggle();
   }, [item, started, start]);
 
+  const unlocked = voted || qualified;
   const unlockedRef = useRef(false);
+  unlockedRef.current = unlocked;
+  const timeRef = useRef(0);
+  timeRef.current = time;
+  const startedRef = useRef(false);
+  startedRef.current = started;
+  const endedRef = useRef(false);
+  endedRef.current = ended;
+
   const vote = useCallback(async () => {
-    if (!item || voted) return;
-    if (!unlockedRef.current) {
-      setNope((n) => n + 1);
-      buzz(20);
-      return;
-    }
+    if (!item || voted || votingRef.current) return;
+    votingRef.current = true;
     try {
+      if (!unlockedRef.current) {
+        if (startedRef.current && (timeRef.current >= UNLOCK_S || endedRef.current)) {
+          try {
+            await api.listenQualify(item.trackId);
+            setQualified(true);
+          } catch (qe) {
+            if ((qe as ApiError).status === 409) {
+              setNope((n) => n + 1);
+              buzz(20);
+              toast(t.fan.wait10s, "err");
+            } else {
+              toast(t.common.error, "err");
+            }
+            return;
+          }
+        } else {
+          setNope((n) => n + 1);
+          buzz(20);
+          toast(t.fan.wait10s);
+          return;
+        }
+      }
       const r = await api.vote(item.trackId);
       setReveal(r);
       setBurst((b) => b + 1);
@@ -165,25 +222,40 @@ export default function VotePage() {
       buzz([12, 40, 18]);
       toast(t.fan.savedFav);
     } catch (e) {
-      if ((e as ApiError).status === 409) setNope((n) => n + 1);
+      if ((e as ApiError).status === 409) {
+        setNope((n) => n + 1);
+        buzz(20);
+        toast(t.fan.wait10s, "err");
+      } else {
+        toast(t.common.error, "err");
+      }
+    } finally {
+      votingRef.current = false;
     }
   }, [item, voted, t]);
 
   const next = useCallback(async () => {
-    if (!item) return;
-    if (startedFor.current !== item.trackId) {
-      // Skipped without playing: record a 0 s listen so the feed moves on (and retention sees the skip).
-      await api.listenStart(item.trackId).catch(() => {});
-      void api.listenProgress(item.trackId, 0, false).catch(() => {});
-    } else if (started && !ended) report(item.trackId, time, false);
-    last.current = null;
-    startedFor.current = null;
-    reported.current = null;
-    setQualified(false);
-    setReveal(null);
-    engine.stop();
-    const nx = await load();
-    if (nx) start(nx);
+    if (!item || loadingRef.current) return;
+    loadingRef.current = true;
+    try {
+      if (startedFor.current !== item.trackId) {
+        await api.listenStart(item.trackId).catch(() => {});
+        void api.listenProgress(item.trackId, 0, false).catch(() => {});
+      } else if (started && !ended) {
+        report(item.trackId, time, false);
+      }
+      last.current = null;
+      startedFor.current = null;
+      reported.current = null;
+      qualifyRunRef.current += 1;
+      setQualified(false);
+      setReveal(null);
+      engine.stop();
+      const nx = await load();
+      if (nx) start(nx);
+    } finally {
+      loadingRef.current = false;
+    }
   }, [item, started, ended, time, report, load, start]);
 
   useEffect(() => {
@@ -203,10 +275,9 @@ export default function VotePage() {
   const quote = (x: string) => (lang === "ro" ? `„${x}”` : `“${x}”`);
   const R = 42.25;
   const C = 2 * Math.PI * R;
-  const listened = ended || (started && time >= hookLen - 0.25);
-  const unlocked = voted || (qualified && listened);
-  const ringP = unlocked ? 1 : Math.min(1, time / hookLen);
-  unlockedRef.current = unlocked;
+  const ringP = unlocked ? 1 : Math.min(1, time / UNLOCK_S);
+  const displayTime = ended ? hookLen : Math.min(hookLen, time);
+  const remainingS = ended ? 0 : Math.max(0, Math.ceil(hookLen - displayTime - 0.05));
 
   return (
     <div className="stage-wrap">
@@ -225,22 +296,20 @@ export default function VotePage() {
         <div className="stage-glow" aria-hidden />
         <div className="stage-top">
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <span className="chip">
-              <Lock strokeWidth={2.6} />
-              {t.label.blind}
-            </span>
             {ticket && (
               <span className="chip chip-green" title={t.fan.ticketHolder}>
                 <Ticket strokeWidth={2.4} />
               </span>
             )}
-            {item && !voted && <AiPill />}
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             {phase === "track" && <span className="subhead num">{`${remaining} ${t.fan.left}`}</span>}
             <button
               className={`chip chip-btn${fan.taste.length ? " chip-on" : ""}`}
-              onClick={() => setGenresOpen(true)}
+              onClick={() => {
+                tasteAtOpen.current = fan.taste.join(",");
+                setGenresOpen(true);
+              }}
               aria-label={t.fan.taste}
               title={t.fan.taste}
             >
@@ -260,7 +329,14 @@ export default function VotePage() {
             <p className="title-2">{phase === "error" ? t.common.error : t.fan.allDone}</p>
             <p className="subhead">{phase === "error" ? t.common.offline : t.fan.allDoneSub}</p>
             {phase === "error" ? (
-              <button className="btn btn-primary" style={{ marginTop: 10 }} onClick={() => void load()}>
+              <button
+                className="btn btn-primary"
+                style={{ marginTop: 10 }}
+                onClick={() => {
+                  errorRetriesRef.current = 0;
+                  void load();
+                }}
+              >
                 {t.common.retry}
               </button>
             ) : (
@@ -310,18 +386,24 @@ export default function VotePage() {
                 ) : (
                   <div className="text" key={`b-${item.trackId}`} style={{ animation: "pageIn .5s var(--ease) both" }}>
                     <div className="stage-title">{quote(item.lifeMomentCaption)}</div>
-                    <div className="stage-sub ellipsis">{[L.genre(item.genre, lang), ...item.moods.slice(0, 2).map((m) => L.mood(m, lang))].join(" · ")}</div>
+                    <div
+                      className="stage-sub ellipsis"
+                      style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}
+                    >
+                      <span>{[L.genre(item.genre, lang), ...item.moods.slice(0, 2).map((m) => L.mood(m, lang))].join(" · ")}</span>
+                      <AiPill />
+                    </div>
                   </div>
                 ))}
             </div>
 
             <div className="scrub" aria-hidden>
               <div className="scrub-track">
-                <i style={{ transform: `scaleX(${Math.min(1, time / hookLen)})` }} />
+                <i style={{ transform: `scaleX(${ended ? 1 : Math.min(1, displayTime / hookLen)})` }} />
               </div>
               <div className="scrub-times num">
-                <span>{fmt(time)}</span>
-                <span>-{fmt(Math.ceil(hookLen - time - 0.05))}</span>
+                <span>{fmt(displayTime)}</span>
+                <span>-{fmt(remainingS)}</span>
               </div>
             </div>
 
@@ -334,11 +416,11 @@ export default function VotePage() {
                 className={`heart ${voted ? "voted" : unlocked ? "ready" : ""} ${shaking ? "nope" : ""}`}
                 onClick={() => void vote()}
                 disabled={!item}
-                aria-label="Vot"
+                aria-label={t.fan.vote}
                 aria-disabled={!unlocked}
               >
                 <span className="hbg" />
-                <svg className="hring" viewBox="0 0 92 92" aria-hidden>
+                <svg className="hring" viewBox="0 0 92 92" width="100%" height="100%" aria-hidden>
                   <circle cx="46" cy="46" r={R} stroke="rgba(255,255,255,.1)" />
                   <circle
                     cx="46"
@@ -347,12 +429,11 @@ export default function VotePage() {
                     stroke="var(--pink)"
                     strokeDasharray={C}
                     strokeDashoffset={C * (1 - ringP)}
-                    style={{ transition: "stroke-dashoffset .25s linear", opacity: started || voted ? 1 : 0 }}
+                    style={{ opacity: started || voted ? 1 : 0 }}
                   />
                 </svg>
                 <HeartGlyph className="glyph" filled={voted} />
                 {burst > 0 && voted && <span className="burst" key={burst} />}
-                {started && !unlocked && !listened && <span className="heart-count num">{Math.max(1, Math.ceil(hookLen - time))}</span>}
               </button>
 
               <button className={`ctl glass glass-thick ${voted ? "next-ready" : ""}`} onClick={() => void next()} disabled={!item} aria-label={t.common.next}>
@@ -366,8 +447,8 @@ export default function VotePage() {
         open={genresOpen}
         onClose={() => {
           setGenresOpen(false);
-          // A track not started yet is swapped for one that follows the new choice.
-          if (item && !started && !voted) void load();
+          const changed = fan.taste.join(",") !== tasteAtOpen.current;
+          if (changed && item && !started && !voted) void load();
         }}
         title={t.fan.taste}
       >

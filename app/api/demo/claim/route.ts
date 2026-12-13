@@ -3,46 +3,107 @@
  * ticket code to a new ticket voter (same hashing as POST /api/voters/session) and sets the cookie.
  * Codes stay hashed; nothing personal is stored.
  */
-import { query } from '@/server/db/client';
+import { z } from 'zod';
+import { query, withTransaction } from '@/server/db/client';
 import { appendAuditLog } from '@/server/db/queries';
 import { mergeLibrary } from '@/server/encore/library';
 import { createVoterCookieHeader, getVoterSessionFromRequest, verifySignedToken } from '@/server/security/auth';
-import { enforceRateLimit, internalError, jsonError, jsonOk } from '@/server/security/api-response';
+import {
+  enforceRateLimit,
+  internalError,
+  jsonError,
+  jsonOk,
+  logServerError,
+  parseJsonBody,
+} from '@/server/security/api-response';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
+const DemoClaimSchema = z.object({
+  token: z.string().trim().min(1).max(4096),
+});
+
 export async function POST(req: Request): Promise<Response> {
   const limited = enforceRateLimit(req, 'demo:claim', 10, 60_000);
   if (limited) return limited;
-  const body = (await req.json().catch(() => null)) as { token?: unknown } | null;
-  const claims = verifySignedToken<{ typ: string }>(typeof body?.token === 'string' ? body.token : null);
-  if (!claims || claims.typ !== 'demo-claim') return jsonError(401, 'unauthorized', 'Cod QR expirat. Cere unul nou la DJ.');
+
+  const parsed = await parseJsonBody(req, DemoClaimSchema, { maxBytes: 4 * 1024 });
+  if (!parsed.ok) return parsed.response;
+
+  const claims = verifySignedToken<{ typ: string }>(parsed.data.token);
+  if (!claims || claims.typ !== 'demo-claim') {
+    return jsonError(401, 'unauthorized', 'Cod QR expirat. Cere unul nou la DJ.');
+  }
+
   try {
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const free = await query<{ code_hash: string }>(
-        `SELECT tc.code_hash FROM ticket_codes tc
-           LEFT JOIN voters v ON v.code_hash = tc.code_hash
-          WHERE tc.is_active = true AND v.id IS NULL
-          ORDER BY random() LIMIT 1`,
+    // Idempotent: if the caller already holds an active verified ticket voter row, reuse it without burning another code.
+    const existingSession = getVoterSessionFromRequest(req);
+    if (existingSession) {
+      const existingRow = await query<{ id: string; kind: string }>(
+        'SELECT id, kind FROM voters WHERE id = $1',
+        [existingSession.voterId],
       );
-      const hash = free.rows[0]?.code_hash;
-      if (!hash) return jsonError(409, 'conflict', 'Nu mai sunt bilete demo libere.');
-      const ins = await query<{ id: string }>(
-        `INSERT INTO voters (code_hash, kind) VALUES ($1, 'ticket') ON CONFLICT (code_hash) DO NOTHING RETURNING id`,
-        [hash],
-      );
-      const voterId = ins.rows[0]?.id;
-      if (!voterId) continue; // someone claimed it a moment earlier
-      try {
-        await appendAuditLog({ actor: 'voter', action: 'voter.demo_ticket_claimed', targetType: 'voter', targetId: voterId, details: {} });
-      } catch {
-        /* audit is best effort here */
+      if (existingRow.rows[0]?.kind === 'ticket') {
+        const voterId = existingRow.rows[0].id;
+        return jsonOk(
+          { voterId, kind: 'ticket', dataOrigin: 'ticket' },
+          { status: 200, headers: { 'Set-Cookie': createVoterCookieHeader(voterId, 'ticket', req) } },
+        );
       }
-      await mergeLibrary(getVoterSessionFromRequest(req)?.voterId, voterId).catch(() => undefined);
-      return jsonOk({ voterId, kind: 'ticket', dataOrigin: 'ticket' }, { status: 201, headers: { 'Set-Cookie': createVoterCookieHeader(voterId, 'ticket', req) } });
     }
-    return jsonError(409, 'conflict', 'Încearcă din nou.');
+
+    // Claim atomically inside a transaction using FOR UPDATE SKIP LOCKED so burst QR scans never collide.
+    const voterId = await withTransaction(async (client) => {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const free = await client.query<{ code_hash: string }>(
+          `SELECT tc.code_hash
+             FROM ticket_codes tc
+            WHERE tc.is_active = true
+              AND NOT EXISTS (SELECT 1 FROM voters v WHERE v.code_hash = tc.code_hash)
+            ORDER BY tc.id
+            LIMIT 1
+            FOR UPDATE SKIP LOCKED`,
+        );
+        const hash = free.rows[0]?.code_hash;
+        if (!hash) return null;
+
+        const ins = await client.query<{ id: string }>(
+          `INSERT INTO voters (code_hash, kind)
+           VALUES ($1, 'ticket')
+           ON CONFLICT (code_hash) DO NOTHING
+           RETURNING id`,
+          [hash],
+        );
+        if (ins.rows[0]?.id) return ins.rows[0].id;
+      }
+      return null;
+    });
+
+    if (!voterId) {
+      return jsonError(409, 'conflict', 'Nu mai sunt bilete demo libere.');
+    }
+
+    try {
+      await appendAuditLog({
+        actor: 'voter',
+        action: 'voter.demo_ticket_claimed',
+        targetType: 'voter',
+        targetId: voterId,
+        details: {},
+      });
+    } catch (auditErr) {
+      logServerError('demo:claim:audit', auditErr);
+    }
+
+    await mergeLibrary(existingSession?.voterId, voterId).catch((mergeErr) =>
+      logServerError('demo:claim:library', mergeErr),
+    );
+
+    return jsonOk(
+      { voterId, kind: 'ticket', dataOrigin: 'ticket' },
+      { status: 201, headers: { 'Set-Cookie': createVoterCookieHeader(voterId, 'ticket', req) } },
+    );
   } catch (err) {
     return internalError('demo:claim', err);
   }

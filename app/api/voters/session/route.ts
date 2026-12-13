@@ -46,10 +46,10 @@ async function resolveExistingSession(req: Request): Promise<VoterSession | null
   return { voterId: row.id, kind: row.kind as VoterKind };
 }
 
-function respondWithSession(session: VoterSession, status = 200): Response {
+function respondWithSession(session: VoterSession, req: Request, status = 200): Response {
   return jsonOk(toResponse(session), {
     status,
-    headers: { 'Set-Cookie': createVoterCookieHeader(session.voterId, session.kind) },
+    headers: { 'Set-Cookie': createVoterCookieHeader(session.voterId, session.kind, req) },
   });
 }
 
@@ -66,7 +66,7 @@ export async function POST(req: Request): Promise<Response> {
 
     if (input.mode === 'live_room') {
       // Any valid session (live_room or the stronger ticket session) is reused.
-      if (existing) return respondWithSession(existing);
+      if (existing) return respondWithSession(existing, req);
 
       // Anonymous random token; only its salted SHA-256 is stored (zero PII).
       const anonymousToken = randomBytes(32).toString('hex');
@@ -77,11 +77,11 @@ export async function POST(req: Request): Promise<Response> {
       );
       const row = rows[0];
       if (!row) throw new Error('voter insert returned no row');
-      return respondWithSession({ voterId: row.id, kind: 'live_room' }, 201);
+      return respondWithSession({ voterId: row.id, kind: 'live_room' }, req, 201);
     }
 
     // mode === 'ticket'
-    if (existing?.kind === 'ticket') return respondWithSession(existing);
+    if (existing?.kind === 'ticket') return respondWithSession(existing, req);
 
     // Tighter per-client budget for ticket guesses on top of the route limit.
     const ticketLimited = enforceRateLimit(req, 'voters:ticket', 10, 10 * 60_000);
@@ -125,7 +125,7 @@ export async function POST(req: Request): Promise<Response> {
     if (existing?.kind === 'live_room') {
       await mergeLibrary(existing.voterId, voterRow.id).catch((err) => logServerError('voters:session:library', err));
     }
-    return respondWithSession({ voterId: voterRow.id, kind: 'ticket' }, voterRow.inserted ? 201 : 200);
+    return respondWithSession({ voterId: voterRow.id, kind: 'ticket' }, req, voterRow.inserted ? 201 : 200);
   } catch (err) {
     return internalError('voters:session', err);
   }

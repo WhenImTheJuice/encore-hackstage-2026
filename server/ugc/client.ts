@@ -10,10 +10,9 @@
  *   with `textfile=` + `expansion=none` and guaranteed temp cleanup; otherwise throws
  *   an explicit `UgcClientError`.
  */
-import { execFile } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -27,19 +26,10 @@ import {
 } from '@/shared/contracts';
 import { PLATFORM_LIMITS } from '@/shared/taxonomy';
 import { getEnv } from '@/server/env';
+import { renderUgcClip } from '../../workers/ugc-ffmpeg/src/render';
 
 const DEFAULT_CLIENT_TIMEOUT_MS = 50_000;
-const FALLBACK_FFMPEG_TIMEOUT_MS = PLATFORM_LIMITS.FFMPEG_TIMEOUT_MS;
 const HOMEBREW_FFMPEG_FULL = '/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg';
-
-const FALLBACK_FONT_CANDIDATES = [
-  '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',
-  '/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf',
-  '/System/Library/Fonts/Supplemental/Arial Bold.ttf',
-  '/System/Library/Fonts/Helvetica.ttc',
-  '/System/Library/Fonts/Supplemental/Arial.ttf',
-  '/System/Library/Fonts/SFNS.ttf',
-] as const;
 
 export class UgcClientError extends Error {
   readonly status: number;
@@ -101,64 +91,9 @@ function resolveLocalFfmpegBin(envBin?: string): string {
   return 'ffmpeg';
 }
 
-function resolveLocalFontPath(): string | null {
-  for (const candidate of FALLBACK_FONT_CANDIDATES) {
-    if (existsSync(candidate)) return candidate;
-  }
-  return null;
-}
-
-function escapeLavfiPath(filePath: string): string {
-  const escaped = filePath
-    .replace(/\\/g, '\\\\')
-    .replace(/'/g, "\\'")
-    .replace(/:/g, '\\:');
-  return `'${escaped}'`;
-}
-
-function wrapCaption(caption: string, maxPerLine = 26, maxTotal = 120): string {
-  const clean = caption
-    .replace(/[\u0000-\u001f\u007f]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, maxTotal);
-  const words = clean.split(' ');
-  const lines: string[] = [];
-  let line = '';
-  for (const word of words) {
-    if (!line) {
-      line = word.slice(0, maxPerLine);
-    } else if (line.length + 1 + word.length <= maxPerLine) {
-      line = `${line} ${word}`;
-    } else {
-      lines.push(line);
-      line = word.slice(0, maxPerLine);
-    }
-  }
-  if (line) lines.push(line);
-  return lines.slice(0, 5).join('\n');
-}
-
-function runLocalFfmpegExecFile(bin: string, args: string[]): Promise<void> {
-  return new Promise((resolve, reject) => {
-    execFile(
-      bin,
-      args,
-      {
-        timeout: FALLBACK_FFMPEG_TIMEOUT_MS,
-        maxBuffer: 10 * 1024 * 1024,
-        killSignal: 'SIGKILL',
-        windowsHide: true,
-      },
-      (error, _stdout, stderr) => {
-        if (error) {
-          reject(new Error(`Local FFmpeg fallback failed: ${(stderr || error.message).trim().slice(-800)}`));
-          return;
-        }
-        resolve();
-      },
-    );
-  });
+function isLoopbackHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  return lower === '127.0.0.1' || lower === 'localhost' || lower === '::1';
 }
 
 function isPrivateOrMetadataHost(hostname: string): boolean {
@@ -202,10 +137,16 @@ function assertSafeFallbackAudioUrl(rawUrl: string): URL {
 
   const env = getEnv();
   const appBase = new URL(env.APP_BASE_URL);
+  const parsedHost = parsed.hostname.toLowerCase();
+  const appHost = appBase.hostname.toLowerCase();
+  const sameHostOrLoopback =
+    parsedHost === appHost || (isLoopbackHost(parsedHost) && isLoopbackHost(appHost));
+  const parsedPort = parsed.port || (parsed.protocol === 'https:' ? '443' : '80');
+  const appPort = appBase.port || (appBase.protocol === 'https:' ? '443' : '80');
   const isSameAppOrigin =
     parsed.protocol === appBase.protocol &&
-    parsed.hostname.toLowerCase() === appBase.hostname.toLowerCase() &&
-    parsed.port === appBase.port;
+    sameHostOrLoopback &&
+    parsedPort === appPort;
 
   if (isSameAppOrigin) {
     if (!parsed.pathname.startsWith('/api/storage/local-get')) {
@@ -262,11 +203,11 @@ async function renderLocallyFallback(
   ffmpegBin: string,
   localAudioPath?: string,
 ): Promise<UgcWorkerRenderResponse> {
-  const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'hackstage-ugc-fallback-'));
-  const startedAt = Date.now();
+  let dlTmpDir: string | null = null;
   try {
     let sourcePath = localAudioPath;
     if (!sourcePath) {
+      dlTmpDir = await mkdtemp(path.join(os.tmpdir(), 'encore-ugc-dl-'));
       const safeUrl = assertSafeFallbackAudioUrl(payload.audioUrl);
       const audioRes = await fetch(safeUrl.toString(), {
         method: 'GET',
@@ -280,103 +221,35 @@ async function renderLocallyFallback(
       if (buf.length === 0) {
         throw new Error('Fallback audio file is empty');
       }
-      sourcePath = path.join(tmpDir, 'source.audio');
+      sourcePath = path.join(dlTmpDir, 'source.audio');
       await writeFile(sourcePath, buf);
     }
 
-    const captionFile = path.join(tmpDir, 'caption.txt');
-    const artistFile = path.join(tmpDir, 'artist.txt');
-    const aiLabelFile = path.join(tmpDir, 'ai-label.txt');
-    const outputFile = path.join(tmpDir, 'output.mp4');
+    const rendered = await renderUgcClip({
+      audioPath: sourcePath,
+      startSec: payload.startSec,
+      durationSec: payload.durationSec,
+      caption: payload.caption,
+      artistLabel: payload.artistLabel,
+      accentColor: payload.accentColor,
+      trackTitle: payload.trackTitle,
+      genreLabel: payload.genreLabel,
+      showAiBadge: payload.showAiBadge ?? true,
+      ffmpegBin,
+    });
 
-    const cleanArtist = payload.artistLabel
-      .replace(/[\u0000-\u001f\u007f]/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 48);
-
-    await Promise.all([
-      writeFile(captionFile, wrapCaption(payload.caption), 'utf8'),
-      writeFile(artistFile, cleanArtist, 'utf8'),
-      writeFile(aiLabelFile, PLATFORM_LIMITS.AI_GENERATED_LABEL, 'utf8'),
-    ]);
-
-    const accentHex = `0x${payload.accentColor.slice(1).toLowerCase()}`;
-    const fontPath = resolveLocalFontPath();
-    const fontArg = fontPath ? `fontfile=${escapeLavfiPath(fontPath)}:` : '';
-    const durStr = payload.durationSec.toFixed(3);
-    const startStr = payload.startSec.toFixed(3);
-
-    const filterComplex = [
-      `color=c=0x090a10:s=1080x1920:r=30:d=${durStr}[bg_raw]`,
-      `[bg_raw]drawbox=x=0:y=0:w=1080:h=8:color=${accentHex}@0.95:t=fill,` +
-        `drawbox=x=0:y=1912:w=1080:h=8:color=${accentHex}@0.95:t=fill,` +
-        `drawbox=x=80:y=328:w=136:h=4:color=${accentHex}@0.90:t=fill,` +
-        `drawbox=x=80:y=760:w=840:h=360:color=0x11131e@0.86:t=fill,` +
-        `drawbox=x=80:y=760:w=840:h=360:color=${accentHex}@0.42:t=2,` +
-        `drawbox=x=80:y=1386:w=840:h=2:color=${accentHex}@0.55:t=fill[bg_styled]`,
-      `[0:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,asplit=2[a_out][a_vis]`,
-      `[a_vis]showwaves=s=820x340:mode=cline:rate=30:colors=${accentHex}|0x38e8ff:scale=sqrt[waves]`,
-      `[bg_styled][waves]overlay=x=90:y=770:shortest=1[v_waves]`,
-      `[v_waves]drawtext=${fontArg}textfile=${escapeLavfiPath(aiLabelFile)}:expansion=none:x=72:y=250:fontsize=26:fontcolor=0xf0f2fa@0.94:box=1:boxcolor=0x090a10@0.78:boxborderw=14,` +
-        `drawtext=${fontArg}textfile=${escapeLavfiPath(captionFile)}:expansion=none:x='80+(840-text_w)/2':y=400:fontsize=42:fontcolor=0xffffff:line_spacing=16:box=1:boxcolor=0x121523@0.84:boxborderw=26,` +
-        `drawtext=${fontArg}textfile=${escapeLavfiPath(artistFile)}:expansion=none:x=80:y=1420:fontsize=30:fontcolor=0xd4d8e8@0.95:box=1:boxcolor=0x090a10@0.72:boxborderw=12[v_out]`,
-    ].join(';');
-
-    await runLocalFfmpegExecFile(ffmpegBin, [
-      '-hide_banner',
-      '-loglevel',
-      'error',
-      '-nostdin',
-      '-ss',
-      startStr,
-      '-t',
-      durStr,
-      '-i',
-      sourcePath,
-      '-filter_complex',
-      filterComplex,
-      '-map',
-      '[v_out]',
-      '-map',
-      '[a_out]',
-      '-c:v',
-      'libx264',
-      '-preset',
-      'veryfast',
-      '-crf',
-      '22',
-      '-pix_fmt',
-      'yuv420p',
-      '-r',
-      '30',
-      '-c:a',
-      'aac',
-      '-b:a',
-      '192k',
-      '-ar',
-      '44100',
-      '-ac',
-      '2',
-      '-movflags',
-      '+faststart',
-      '-t',
-      durStr,
-      '-y',
-      outputFile,
-    ]);
-
-    const mp4Buffer = await readFile(outputFile);
     return UgcWorkerRenderResponseSchema.parse({
       ok: true,
-      mp4Base64: mp4Buffer.toString('base64'),
-      renderMs: Math.max(1, Date.now() - startedAt),
-      sizeBytes: mp4Buffer.length,
-      width: 1080,
-      height: 1920,
+      mp4Base64: rendered.mp4Buffer.toString('base64'),
+      renderMs: rendered.renderMs,
+      sizeBytes: rendered.sizeBytes,
+      width: rendered.width,
+      height: rendered.height,
     });
   } finally {
-    await rm(tmpDir, { recursive: true, force: true });
+    if (dlTmpDir) {
+      await rm(dlTmpDir, { recursive: true, force: true });
+    }
   }
 }
 
@@ -399,7 +272,9 @@ export async function requestUgcRender(
   // Encore: UGC_ALLOW_LOCAL_FALLBACK=1 lets a single-laptop demo (`next start`) render with local FFmpeg
   // when the worker is not running. Same allowlist and execFile path as the dev fallback.
   const canFallbackLocally =
-    (env.NODE_ENV !== 'production' || process.env.UGC_ALLOW_LOCAL_FALLBACK === '1') &&
+    (env.NODE_ENV !== 'production' ||
+      env.UGC_ALLOW_LOCAL_FALLBACK ||
+      process.env.UGC_ALLOW_LOCAL_FALLBACK === '1') &&
     isLocalhostUrl(workerBaseUrl);
 
   const secret = env.UGC_WORKER_SECRET;

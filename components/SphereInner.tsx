@@ -23,7 +23,22 @@ const ENCORE_VIZ = {
   fxTimbreColor: false,
 };
 
-export default function SphereInner({ size, color, active }: { size: number; color: string; active: boolean }) {
+const ENCORE_FX = {
+  ...DEFAULT_FX,
+  lightBleed: false,
+};
+
+export default function SphereInner({
+  size,
+  color,
+  active,
+  paused = false,
+}: {
+  size: number;
+  color: string;
+  active: boolean;
+  paused?: boolean;
+}) {
   const sc = useMemo(() => sphereFloats(color), [color]);
   return (
     <Sphere
@@ -35,11 +50,12 @@ export default function SphereInner({ size, color, active }: { size: number; col
       audioActive={active}
       audioRef={levelsRef}
       viz={ENCORE_VIZ}
-      fx={DEFAULT_FX}
+      fx={ENCORE_FX}
       design="plasma"
       quality="auto"
       autonomous
       idleWhenBlurred={!active}
+      paused={paused}
     />
   );
 }

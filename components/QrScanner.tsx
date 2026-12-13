@@ -16,17 +16,40 @@ export function parseTicket(raw: string): string | null {
   }
 }
 
+/** Extracts a ?claim= token from a DJ demo-ticket QR URL. */
+export function parseClaim(raw: string): string | null {
+  const text = raw.trim();
+  try {
+    const u = new URL(text);
+    const token = u.searchParams.get("claim")?.trim();
+    return token && /^[A-Za-z0-9._-]{8,512}$/.test(token) ? token : null;
+  } catch {
+    return null;
+  }
+}
+
 export const canScan = () => typeof window !== "undefined" && window.isSecureContext && Boolean(navigator.mediaDevices?.getUserMedia);
 
-export function QrScanner({ onCode }: { onCode: (code: string) => void }) {
+export function QrScanner({
+  onCode,
+  onClaim,
+}: {
+  onCode: (code: string) => void | Promise<unknown>;
+  onClaim?: (token: string) => void | Promise<unknown>;
+}) {
   const t = useCopy();
   const video = useRef<HTMLVideoElement>(null);
   const [failed, setFailed] = useState(false);
   const done = useRef(false);
+  const onCodeRef = useRef(onCode);
+  onCodeRef.current = onCode;
+  const onClaimRef = useRef(onClaim);
+  onClaimRef.current = onClaim;
 
   useEffect(() => {
     let stream: MediaStream | null = null;
     let raf = 0;
+    let cooldown: ReturnType<typeof setTimeout> | null = null;
     let alive = true;
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
@@ -34,11 +57,29 @@ export function QrScanner({ onCode }: { onCode: (code: string) => void }) {
     const BD = (window as unknown as { BarcodeDetector?: new (o: { formats: string[] }) => Detector }).BarcodeDetector;
     const detector = BD ? new BD({ formats: ["qr_code"] }) : null;
 
+    const scheduleReset = () => {
+      if (cooldown) clearTimeout(cooldown);
+      cooldown = setTimeout(() => {
+        if (alive) done.current = false;
+      }, 1800);
+    };
+
     const found = (raw: string) => {
-      const code = parseTicket(raw);
-      if (code && !done.current) {
+      if (done.current) return;
+      const claim = parseClaim(raw);
+      if (claim && onClaimRef.current) {
         done.current = true;
-        onCode(code);
+        void Promise.resolve(onClaimRef.current(claim))
+          .catch(() => {})
+          .finally(scheduleReset);
+        return;
+      }
+      const code = parseTicket(raw);
+      if (code) {
+        done.current = true;
+        void Promise.resolve(onCodeRef.current(code))
+          .catch(() => {})
+          .finally(scheduleReset);
       }
     };
     const tick = async () => {
@@ -76,17 +117,26 @@ export function QrScanner({ onCode }: { onCode: (code: string) => void }) {
     return () => {
       alive = false;
       cancelAnimationFrame(raf);
+      if (cooldown) clearTimeout(cooldown);
       stream?.getTracks().forEach((x) => x.stop());
     };
-  }, [onCode]);
+  }, []);
 
   return (
     <div className="scanner">
-      {failed ? <p className="subhead">{t.fan.noCamera}</p> : <video ref={video} playsInline muted />}
-      <span className="scanner-frame" aria-hidden />
-      <p className="subhead" style={{ marginTop: 12, textAlign: "center" }}>
-        {t.fan.scanHint}
-      </p>
+      {failed ? (
+        <p className="subhead">{t.fan.noCamera}</p>
+      ) : (
+        <>
+          <div className="scanner-view">
+            <video ref={video} playsInline muted />
+            <span className="scanner-frame" aria-hidden />
+          </div>
+          <p className="subhead" style={{ marginTop: 12, textAlign: "center" }}>
+            {t.fan.scanHint}
+          </p>
+        </>
+      )}
     </div>
   );
 }

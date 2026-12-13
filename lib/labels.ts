@@ -10,7 +10,6 @@ import {
   type SourceKind,
   type VocalType,
   type BreakStageName,
-  type BlindAuditVerdict,
 } from "@/shared/taxonomy";
 import type { Lang } from "./copy";
 
@@ -37,12 +36,8 @@ const FLAG: Record<Lang, Record<ContentFlag, string>> = {
   en: { explicit: "Explicit", hate_suspected: "Offensive", low_audio_quality: "Low quality", copyright_suspected: "Rights unclear" },
 };
 const SOURCE: Record<Lang, Record<SourceKind, string>> = {
-  ro: { demo: "Demo", talent_program: "Talente", pre_release: "Pre-release" },
-  en: { demo: "Demo", talent_program: "Talent", pre_release: "Pre-release" },
-};
-const VERDICT: Record<Lang, Record<BlindAuditVerdict, string>> = {
-  ro: { sign: "Semnăm", studio_session: "Studio", pass: "Nu acum" },
-  en: { sign: "Sign", studio_session: "Studio", pass: "Not now" },
+  ro: { demo: "Artiști noi", talent_program: "Din concursuri", pre_release: "Lansările noastre" },
+  en: { demo: "New artists", talent_program: "From contests", pre_release: "Our releases" },
 };
 const STAGE: Record<Lang, Record<BreakStageName, string>> = {
   ro: { "Scena Principala": "Principală", "Scena Apus": "Apus", "Scena Noapte": "Noapte" },
@@ -57,7 +52,6 @@ export const L = {
   vocal: (v: VocalType | string, lang: Lang) => VOCAL[lang][v as VocalType] ?? v,
   flag: (f: ContentFlag | string, lang: Lang) => FLAG[lang][f as ContentFlag] ?? f,
   source: (s: SourceKind | string, lang: Lang) => SOURCE[lang][s as SourceKind] ?? s,
-  verdict: (v: BlindAuditVerdict, lang: Lang) => VERDICT[lang][v],
   stage: (s: BreakStageName | string, lang: Lang) => STAGE[lang][s as BreakStageName] ?? s,
 };
 

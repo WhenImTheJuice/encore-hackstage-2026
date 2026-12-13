@@ -1,6 +1,6 @@
 "use client";
-// Line-up: YOUR festival poster. The artists whose songs you liked or saved, and their next concerts
-// (soonest first, Beach, Please! dates highlighted). New fans see the crowd's top 5 until they like something.
+// Line-up: YOUR festival poster. The artists whose songs you liked or saved, and their next concerts.
+// New fans see the crowd's top 5 until they like something.
 import { CalendarDays, Headphones, Shuffle } from "lucide-react";
 import Link from "next/link";
 import { Fragment, useEffect, useState } from "react";
@@ -17,8 +17,28 @@ import { useApi } from "@/lib/useApi";
 import { coverSeed } from "@/lib/util";
 
 const T = {
-  ro: { yours: "Line-up-ul tău", crowd: "Preferatele publicului", shows: "Concerte", noShows: "Artiștii tăi n-au anunțat concerte încă.", start: "Dă like în Ascultă: artiștii acelor piese și concertele lor apar aici.", listen: "Ascultă", artists: (n: number) => (n === 1 ? "1 artist" : `${n} artiști`), crowdSub: "Top 5 după voturile tuturor, amestecat." },
-  en: { yours: "Your lineup", crowd: "Crowd favourites", shows: "Concerts", noShows: "Your artists haven't announced concerts yet.", start: "Like songs in Listen: their artists and concerts show up here.", listen: "Listen", artists: (n: number) => (n === 1 ? "1 artist" : `${n} artists`), crowdSub: "Top 5 by everyone's votes, shuffled." },
+  ro: {
+    yours: "Line-up-ul tău",
+    crowd: "Preferatele publicului",
+    shows: "Concerte",
+    noShows: "Artiștii tăi n-au anunțat concerte încă.",
+    start: "Apasă inima în Ascultă: artiștii acelor piese și concertele lor apar aici.",
+    listen: "Ascultă",
+    artists: (n: number) => (n === 1 ? "1 artist" : `${n} artiști`),
+    crowdSub: "Top 5 al publicului, în ordine aleatorie.",
+    more: (n: number) => `+${n} în Bibliotecă`,
+  },
+  en: {
+    yours: "Your lineup",
+    crowd: "Crowd favourites",
+    shows: "Concerts",
+    noShows: "Your artists haven't announced concerts yet.",
+    start: "Like songs in Listen: their artists and concerts show up here.",
+    listen: "Listen",
+    artists: (n: number) => (n === 1 ? "1 artist" : `${n} artists`),
+    crowdSub: "Crowd's top 5, in random order.",
+    more: (n: number) => `+${n} in Library`,
+  },
 };
 
 function chunk<T>(xs: T[], sizes: number[]) {
@@ -48,9 +68,18 @@ export default function LineupPage() {
 
   const artists = mine.data?.artists ?? [];
   const personal = artists.length > 0;
+  const extraArtists = personal ? Math.max(0, artists.length - 8) : 0;
   const list = crowd.data?.items ?? [];
   const nowId = p.key?.startsWith("lineup:") ? p.key.slice(7) : null;
   const now = list.find((x) => x.trackId === nowId);
+
+  const partner = crowd.data?.partner;
+  const showPartner = Boolean(
+    partner &&
+      partner.name &&
+      !/fictiv|demo|locul tău/i.test(partner.badge) &&
+      !/fictiv|demo|locul tău/i.test(partner.name),
+  );
 
   const playHook = (x: (typeof list)[number]) => {
     if (nowId === x.trackId) engine.toggle();
@@ -63,6 +92,7 @@ export default function LineupPage() {
     : list.map((x) => ({ key: x.trackId, label: x.artistName, href: null, on: nowId === x.trackId, onClick: () => playHook(x) }));
   // Two names per row (festival-poster rhythm); more names = smaller type, never cut.
   const rows = chunk(names, personal ? [2, 2, 2, 2] : [2, 2, 1]);
+  const posterClass = ["poster-names", now && p.playing && "dimmed", names.length > 5 && "many"].filter(Boolean).join(" ");
 
   return (
     <div className="page">
@@ -96,10 +126,7 @@ export default function LineupPage() {
           <span className="eyebrow">{personal ? tt.yours : tt.crowd}</span>
         </div>
 
-        <div
-          className={`poster-names ${now && p.playing ? "dimmed" : ""}${names.length > 5 ? " many" : ""}`}
-          key={`${personal}-${round}`}
-        >
+        <div className={posterClass} key={`${personal}-${round}`}>
           {!mine.data && !crowd.data && (
             <div className="poster-row">
               <span className="pname" style={{ opacity: 0.25 }}>· · ·</span>
@@ -123,6 +150,13 @@ export default function LineupPage() {
               ))}
             </div>
           ))}
+          {extraArtists > 0 && (
+            <div className="poster-row" style={{ marginTop: 8 }}>
+              <Link href="/library" className="chip">
+                {tt.more(extraArtists)}
+              </Link>
+            </div>
+          )}
         </div>
 
         <div className="poster-np" aria-live="polite">
@@ -138,12 +172,14 @@ export default function LineupPage() {
           )}
         </div>
 
-        <div className="poster-foot">
-          <span className="eyebrow">{crowd.data?.partner.badge ?? t.fan.partner}</span>
-          <span className="partner-slot" title={crowd.data?.partner.description}>
-            {crowd.data?.partner.name ?? t.fan.partnerSlot}
-          </span>
-        </div>
+        {showPartner && partner && (
+          <div className="poster-foot">
+            <span className="eyebrow">{t.fan.partner}</span>
+            <span className="partner-slot" title={partner.description}>
+              {partner.name}
+            </span>
+          </div>
+        )}
       </section>
 
       {mine.data && !personal && (
@@ -194,7 +230,7 @@ export default function LineupPage() {
 
       <div className="stats3" style={{ marginTop: 30 }}>
         <div className="card stat">
-          <b>{nf(crowd.data?.aggregateStats.totalListens ?? 0)}</b>
+          <b>{nf(crowd.data?.aggregateStats.totalListens ?? 0, lang)}</b>
           <span>{t.common.listens}</span>
         </div>
         <div className="card stat">

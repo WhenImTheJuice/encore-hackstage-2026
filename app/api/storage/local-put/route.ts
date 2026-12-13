@@ -2,7 +2,11 @@ import { PLATFORM_LIMITS } from '@/shared/taxonomy';
 import { getEnv } from '@/server/env';
 import { enforceRateLimit, internalError, jsonError, jsonOk } from '@/server/security/api-response';
 import { getStorage } from '@/server/storage';
-import { verifyLocalStorageToken } from '@/server/storage/local-driver';
+import {
+  putLocalObjectBufferExclusive,
+  StorageObjectAlreadyExistsError,
+  verifyLocalStorageToken,
+} from '@/server/storage/local-driver';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -81,9 +85,12 @@ export async function PUT(req: Request): Promise<Response> {
   if (body.length === 0) return jsonError(400, 'bad_request', 'Fișierul este gol.');
 
   try {
-    await getStorage().putObjectBuffer(claims.key, body, claims.contentType);
+    await putLocalObjectBufferExclusive(claims.key, body);
     return jsonOk({ ok: true, sizeBytes: body.length });
   } catch (err) {
+    if (err instanceof StorageObjectAlreadyExistsError) {
+      return jsonError(409, 'conflict', 'Fișierul a fost deja încărcat pentru acest token.');
+    }
     return internalError('storage:local-put', err);
   }
 }

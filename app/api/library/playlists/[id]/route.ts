@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { query } from '@/server/db/client';
 import { currentVoterId, isUuid } from '@/server/encore/common';
 import { body, handle, HttpError } from '@/server/encore/http';
-import { jsonOk } from '@/server/security/api-response';
+import { enforceRateLimit, jsonOk } from '@/server/security/api-response';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -17,6 +17,8 @@ async function mine(req: Request, id: string) {
 
 export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
   return handle('library:rename', async () => {
+    const limited = enforceRateLimit(req, 'library:rename', 60, 60_000);
+    if (limited) return limited;
     const { id } = await ctx.params;
     const p = await mine(req, id);
     if (p.is_favorites) throw new HttpError(400, 'Favorite nu se redenumește.');
@@ -28,6 +30,8 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
 
 export async function DELETE(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
   return handle('library:delete', async () => {
+    const limited = enforceRateLimit(req, 'library:delete', 60, 60_000);
+    if (limited) return limited;
     const { id } = await ctx.params;
     const p = await mine(req, id);
     if (p.is_favorites) throw new HttpError(400, 'Favorite rămâne mereu.');

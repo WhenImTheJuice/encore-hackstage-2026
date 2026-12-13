@@ -116,6 +116,7 @@ const asFan = <T,>(fn: () => Promise<T>) => ensureVoter().catch(() => undefined)
 
 async function uploadImage(kind: "avatar" | "banner" | "cover", file: File, trackId?: string): Promise<string | null> {
   if (file.size > 5 * 1024 * 1024) throw new ApiError(413, "too_large", "Imaginea are peste 5 MB.");
+  await ensureRole("artist").catch(() => undefined);
   const qs = new URLSearchParams({ kind, ...(trackId ? { trackId } : {}) });
   const res = await fetch(`/api/artist/image?${qs}`, {
     method: "POST",
@@ -132,29 +133,30 @@ async function uploadImage(kind: "avatar" | "banner" | "cover", file: File, trac
 export const enc = {
   // artist
   profile: () => asArtist(() => req<{ artist: ArtistProfile | null }>("GET", "/api/artist/profile")),
-  createProfile: (name: string) => req<{ artist: ArtistProfile }>("POST", "/api/artist/profile", { name }),
-  updateProfile: (body: { name?: string; bio?: string }) => req<{ artist: ArtistProfile }>("PATCH", "/api/artist/profile", body),
+  createProfile: (name: string) => asArtist(() => req<{ artist: ArtistProfile }>("POST", "/api/artist/profile", { name })),
+  updateProfile: (body: { name?: string; bio?: string }) => asArtist(() => req<{ artist: ArtistProfile }>("PATCH", "/api/artist/profile", body)),
   uploadImage,
   editTrack: (id: string, patch: TrackPatch) =>
-    req<{ ok: true; hookStartS: number; hookEndS: number; trimStartS: number; trimEndS: number }>("PATCH", `/api/artist/tracks/${id}`, patch),
+    asArtist(() => req<{ ok: true; hookStartS: number; hookEndS: number; trimStartS: number; trimEndS: number }>("PATCH", `/api/artist/tracks/${id}`, patch)),
+  deleteTrack: (id: string) => asArtist(() => req<{ ok: true }>("DELETE", `/api/artist/tracks/${id}`)),
   links: () => asArtist(() => req<{ links: LinkItem[] }>("GET", "/api/artist/links")),
-  previewLink: (url: string) => req<{ preview: LinkPreview }>("POST", "/api/artist/links", { url, preview: true }),
-  addLink: (url: string, trackId?: string | null) => req<{ link: LinkItem }>("POST", "/api/artist/links", { url, trackId: trackId ?? null }),
-  attachLink: (id: string, trackId: string | null) => req<{ ok: true }>("PATCH", `/api/artist/links/${id}`, { trackId }),
-  deleteLink: (id: string) => req<{ ok: true }>("DELETE", `/api/artist/links/${id}`),
+  previewLink: (url: string) => asArtist(() => req<{ preview: LinkPreview }>("POST", "/api/artist/links", { url, preview: true })),
+  addLink: (url: string, trackId?: string | null) => asArtist(() => req<{ link: LinkItem }>("POST", "/api/artist/links", { url, trackId: trackId ?? null })),
+  attachLink: (id: string, trackId: string | null) => asArtist(() => req<{ ok: true }>("PATCH", `/api/artist/links/${id}`, { trackId })),
+  deleteLink: (id: string) => asArtist(() => req<{ ok: true }>("DELETE", `/api/artist/links/${id}`)),
   shows: () => asArtist(() => req<{ shows: Show[] }>("GET", "/api/artist/shows")),
-  addShow: (body: { date: string; city: string; venue: string; ticketUrl?: string }) => req<{ show: Show }>("POST", "/api/artist/shows", body),
-  deleteShow: (id: string) => req<{ ok: true }>("DELETE", `/api/artist/shows/${id}`),
+  addShow: (body: { date: string; city: string; venue: string; ticketUrl?: string }) => asArtist(() => req<{ show: Show }>("POST", "/api/artist/shows", body)),
+  deleteShow: (id: string) => asArtist(() => req<{ ok: true }>("DELETE", `/api/artist/shows/${id}`)),
 
   // fan
   artist: (id: string) => req<PublicArtist>("GET", `/api/artists/${id}`),
   library: () => asFan(() => req<{ playlists: Playlist[] }>("GET", "/api/library")),
   createPlaylist: (name: string, ref?: Ref) => asFan(() => req<{ id: string; name: string }>("POST", "/api/library", { name, ...ref })),
-  renamePlaylist: (id: string, name: string) => req<{ ok: true }>("PATCH", `/api/library/playlists/${id}`, { name }),
-  deletePlaylist: (id: string) => req<{ ok: true }>("DELETE", `/api/library/playlists/${id}`),
+  renamePlaylist: (id: string, name: string) => asFan(() => req<{ ok: true }>("PATCH", `/api/library/playlists/${id}`, { name })),
+  deletePlaylist: (id: string) => asFan(() => req<{ ok: true }>("DELETE", `/api/library/playlists/${id}`)),
   add: (playlist: string, ref: Ref) => asFan(() => req<{ ok: true; added: boolean; playlistId: string }>("POST", `/api/library/playlists/${playlist}/items`, ref)),
   remove: (playlist: string, by: { item: string } | Ref) =>
-    req<{ ok: true }>("DELETE", `/api/library/playlists/${playlist}/items?${new URLSearchParams(by as Record<string, string>)}`),
+    asFan(() => req<{ ok: true }>("DELETE", `/api/library/playlists/${playlist}/items?${new URLSearchParams(by as Record<string, string>)}`)),
   lineup: () => asFan(() => req<{ artists: { id: string; name: string; avatarUrl: string | null; songs: number; shows: number }[]; shows: Show[] }>("GET", "/api/lineup")),
 };
 

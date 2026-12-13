@@ -5,13 +5,15 @@
 import { query } from '@/server/db/client';
 import { currentVoterId, mediaUrl, showView, type ShowRow } from '@/server/encore/common';
 import { handle } from '@/server/encore/http';
-import { jsonOk } from '@/server/security/api-response';
+import { enforceRateLimit, jsonOk } from '@/server/security/api-response';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: Request): Promise<Response> {
   return handle('lineup', async () => {
+    const limited = enforceRateLimit(req, 'lineup:get', 180, 60_000);
+    if (limited) return limited;
     const voterId = await currentVoterId(req);
     if (!voterId) return jsonOk({ artists: [], shows: [] });
     const a = await query<{ id: string; stage_name: string; avatar_key: string | null; songs: number }>(

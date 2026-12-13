@@ -142,7 +142,7 @@ export function getAiRuntimeStatus(
     }
     return {
       status: 'gemini_live',
-      label: 'AI: Gemini 2.5 Flash Live',
+      label: `AI: ${geminiModel} Live`,
       configuredProvider: 'gemini',
       effectiveProvider: 'gemini',
       model: geminiModel,

@@ -1,6 +1,6 @@
 "use client";
 // One playlist (Favorites or the fan's own): play all, shuffle, rename, delete, remove songs.
-import { Heart, ListMusic, MoreHorizontal, Pencil, Play, Shuffle, Trash2 } from "lucide-react";
+import { AlertCircle, Heart, ListMusic, MoreHorizontal, Pencil, Play, Shuffle, Trash2 } from "lucide-react";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import { BackBar } from "@/components/Shell";
@@ -8,18 +8,51 @@ import { SongRow } from "@/components/SongRow";
 import { Empty, Menu, Sheet, toast } from "@/components/ui";
 import { enc, libChanged } from "@/lib/encore";
 import { playList } from "@/lib/music";
-import { useAppState } from "@/lib/store";
+import { useAppState, useCopy } from "@/lib/store";
 import { Mosaic, useLibrary } from "@/components/Library";
 
 const T = {
-  ro: { back: "Bibliotecă", fav: "Favorite", play: "Redă", shuffle: "Amestecă", rename: "Redenumește", del: "Șterge playlistul", deleted: "Playlist șters", name: "Nume", save: "Salvează", songs: (n: number) => (n === 1 ? "1 piesă" : `${n} piese`), min: (m: number) => `${m} min`, empty: "Gol deocamdată", emptySub: "Apasă + lângă o piesă (în Ascultă, pe pagina unui artist sau aici) ca s-o adaugi.", emptyFav: "Dă like în Ascultă: piesa întreagă ajunge aici.", gone: "Playlistul nu mai există." },
-  en: { back: "Library", fav: "Favorites", play: "Play", shuffle: "Shuffle", rename: "Rename", del: "Delete playlist", deleted: "Playlist deleted", name: "Name", save: "Save", songs: (n: number) => (n === 1 ? "1 song" : `${n} songs`), min: (m: number) => `${m} min`, empty: "Empty for now", emptySub: "Tap + next to a song (in Listen, on an artist page or here) to add it.", emptyFav: "Like songs in Listen: the whole song lands here.", gone: "This playlist no longer exists." },
+  ro: {
+    back: "Bibliotecă",
+    fav: "Favorite",
+    play: "Redă",
+    shuffle: "Amestecă",
+    rename: "Redenumește",
+    del: "Șterge playlistul",
+    deleted: "Playlist șters",
+    name: "Nume",
+    save: "Salvează",
+    songs: (n: number) => (n === 1 ? "1 piesă" : `${n} piese`),
+    min: (m: number) => `${m} min`,
+    empty: "Gol deocamdată",
+    emptySub: "Apasă + lângă o piesă (în Ascultă, pe pagina unui artist sau aici) ca s-o adaugi.",
+    emptyFav: "Apasă inima în Ascultă: piesa întreagă ajunge aici.",
+    gone: "Playlistul nu mai există.",
+  },
+  en: {
+    back: "Library",
+    fav: "Favorites",
+    play: "Play",
+    shuffle: "Shuffle",
+    rename: "Rename",
+    del: "Delete playlist",
+    deleted: "Playlist deleted",
+    name: "Name",
+    save: "Save",
+    songs: (n: number) => (n === 1 ? "1 song" : `${n} songs`),
+    min: (m: number) => `${m} min`,
+    empty: "Empty for now",
+    emptySub: "Tap + next to a song (in Listen, on an artist page or here) to add it.",
+    emptyFav: "Like songs in Listen: the whole song lands here.",
+    gone: "This playlist no longer exists.",
+  },
 };
 
 export default function PlaylistPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const { lang } = useAppState();
+  const copy = useCopy();
   const t = T[lang];
   const lib = useLibrary();
   const [renaming, setRenaming] = useState(false);
@@ -27,6 +60,18 @@ export default function PlaylistPage() {
   const p = lib.data?.playlists.find((x) => (id === "favorites" ? x.isFavorites : x.id === id));
   const favIds = new Set(lib.data?.playlists.find((x) => x.isFavorites)?.items.map((i) => i.id) ?? []);
   const mins = p ? Math.round(p.items.reduce((s, i) => s + (i.kind === "track" ? i.endS - i.startS : 0), 0) / 60) : 0;
+
+  if (lib.error && !lib.data)
+    return (
+      <div className="page">
+        <BackBar href="/library" label={t.back} />
+        <Empty icon={<AlertCircle />} title={copy.common.error} sub={copy.common.offline}>
+          <button className="btn btn-primary" onClick={() => void lib.reload()}>
+            {copy.common.retry}
+          </button>
+        </Empty>
+      </div>
+    );
 
   if (lib.data && !p)
     return (
@@ -62,7 +107,13 @@ export default function PlaylistPage() {
             {p && !p.isFavorites && (
               <Menu
                 trigger={(open, isOpen) => (
-                  <button className="icon-btn glass glass-thick" style={{ width: 40, height: 40 }} onClick={open} aria-expanded={isOpen} aria-label="Mai mult">
+                  <button
+                    className="icon-btn glass glass-thick"
+                    style={{ width: 40, height: 40 }}
+                    onClick={open}
+                    aria-expanded={isOpen}
+                    aria-label={copy.common.more}
+                  >
                     <MoreHorizontal strokeWidth={2.2} />
                   </button>
                 )}
@@ -83,10 +134,14 @@ export default function PlaylistPage() {
                       className="danger"
                       onClick={async () => {
                         close();
-                        await enc.deletePlaylist(p.id).catch(() => null);
-                        toast(t.deleted);
-                        libChanged();
-                        router.push("/library");
+                        try {
+                          await enc.deletePlaylist(p.id);
+                          toast(t.deleted);
+                          libChanged();
+                          router.push("/library");
+                        } catch {
+                          toast(copy.common.error, "err");
+                        }
                       }}
                     >
                       <Trash2 strokeWidth={2.2} />
@@ -113,7 +168,7 @@ export default function PlaylistPage() {
 
       <Sheet open={renaming} onClose={() => setRenaming(false)} title={t.rename}>
         <form
-          className="stack"
+          className="form"
           onSubmit={async (e) => {
             e.preventDefault();
             if (!p || !name.trim()) return;
@@ -122,12 +177,12 @@ export default function PlaylistPage() {
               setRenaming(false);
               libChanged();
             } catch (err) {
-              toast((err as Error).message);
+              toast((err as Error).message || copy.common.error, "err");
             }
           }}
         >
           <input className="field" autoFocus maxLength={60} placeholder={t.name} value={name} onChange={(e) => setName(e.target.value)} />
-          <button className="btn btn-primary" disabled={!name.trim()}>
+          <button className="btn btn-primary btn-lg btn-block" disabled={!name.trim()}>
             {t.save}
           </button>
         </form>

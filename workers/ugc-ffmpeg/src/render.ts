@@ -60,6 +60,8 @@ export interface RenderUgcClipParams {
   accentColor: string;
   trackTitle?: string;
   genreLabel?: string;
+  showAiBadge?: boolean;
+  ffmpegBin?: string;
   signal?: AbortSignal;
 }
 
@@ -93,38 +95,48 @@ export function resolveFfprobeBin(): string {
   return 'ffprobe';
 }
 
-function getWorkerPackageDir(): string {
-  const currentDir = path.dirname(fileURLToPath(import.meta.url));
-  return path.resolve(currentDir, '..');
+function getWorkerPackageDirs(): string[] {
+  const dirs: string[] = [];
+  try {
+    const currentDir = path.dirname(fileURLToPath(import.meta.url));
+    dirs.push(path.resolve(currentDir, '..'));
+  } catch {
+    // Fallback when bundled by Next.js
+  }
+  dirs.push(path.resolve(process.cwd(), 'workers', 'ugc-ffmpeg'));
+  return [...new Set(dirs)];
 }
 
 function resolveBundledFont(weight: 'bold' | 'medium'): string | null {
-  const bundledFontsDir = path.join(getWorkerPackageDir(), 'fonts');
-  if (!existsSync(bundledFontsDir)) {
-    return null;
-  }
-  try {
-    const files = readdirSync(bundledFontsDir).filter((name) => /\.(ttf|otf)$/i.test(name));
-    if (files.length === 0) return null;
-
-    const preferredName =
-      weight === 'bold' ? 'SpaceGrotesk-Bold.ttf' : 'SpaceGrotesk-Medium.ttf';
-    if (files.includes(preferredName)) {
-      return path.join(bundledFontsDir, preferredName);
+  for (const pkgDir of getWorkerPackageDirs()) {
+    const bundledFontsDir = path.join(pkgDir, 'fonts');
+    if (!existsSync(bundledFontsDir)) {
+      continue;
     }
+    try {
+      const files = readdirSync(bundledFontsDir).filter((name) => /\.(ttf|otf)$/i.test(name));
+      if (files.length === 0) continue;
 
-    const pattern = weight === 'bold' ? /bold/i : /medium|regular/i;
-    const sorted = [...files].sort((a, b) => {
-      const aMatch = pattern.test(a) ? 0 : 1;
-      const bMatch = pattern.test(b) ? 0 : 1;
-      if (aMatch !== bMatch) return aMatch - bMatch;
-      return a.localeCompare(b);
-    });
-    const first = sorted[0];
-    return first ? path.join(bundledFontsDir, first) : null;
-  } catch {
-    return null;
+      const preferredName =
+        weight === 'bold' ? 'SpaceGrotesk-Bold.ttf' : 'SpaceGrotesk-Medium.ttf';
+      if (files.includes(preferredName)) {
+        return path.join(bundledFontsDir, preferredName);
+      }
+
+      const pattern = weight === 'bold' ? /bold/i : /medium|regular/i;
+      const sorted = [...files].sort((a, b) => {
+        const aMatch = pattern.test(a) ? 0 : 1;
+        const bMatch = pattern.test(b) ? 0 : 1;
+        if (aMatch !== bMatch) return aMatch - bMatch;
+        return a.localeCompare(b);
+      });
+      const first = sorted[0];
+      if (first) return path.join(bundledFontsDir, first);
+    } catch {
+      // Try next candidate package dir
+    }
   }
+  return null;
 }
 
 export function resolveFontPath(): string | null {
@@ -173,23 +185,26 @@ export function resolveBrollPath(): string | null {
     return fromEnv;
   }
 
-  const assetsDir = path.join(getWorkerPackageDir(), 'assets');
-  if (!existsSync(assetsDir)) {
-    return null;
+  for (const pkgDir of getWorkerPackageDirs()) {
+    const assetsDir = path.join(pkgDir, 'assets');
+    if (!existsSync(assetsDir)) {
+      continue;
+    }
+    try {
+      const mp4s = readdirSync(assetsDir)
+        .filter((name) => /\.mp4$/i.test(name))
+        .sort((a, b) => {
+          if (a.toLowerCase() === 'broll.mp4') return -1;
+          if (b.toLowerCase() === 'broll.mp4') return 1;
+          return a.localeCompare(b);
+        });
+      const first = mp4s[0];
+      if (first) return path.join(assetsDir, first);
+    } catch {
+      // Try next candidate package dir
+    }
   }
-  try {
-    const mp4s = readdirSync(assetsDir)
-      .filter((name) => /\.mp4$/i.test(name))
-      .sort((a, b) => {
-        if (a.toLowerCase() === 'broll.mp4') return -1;
-        if (b.toLowerCase() === 'broll.mp4') return 1;
-        return a.localeCompare(b);
-      });
-    const first = mp4s[0];
-    return first ? path.join(assetsDir, first) : null;
-  } catch {
-    return null;
-  }
+  return null;
 }
 
 export function sanitizeLabel(input: string, maxChars = 120): string {
@@ -441,13 +456,24 @@ export async function renderUgcClip(
     ? sanitizeLabel(`${cleanArtist} · ${cleanTitle}`, 44)
     : cleanArtist;
   const editorialSubline = sanitizeLabel(
-    params.genreLabel || 'HACKSTAGE 2026 · Mastering Room',
+    params.genreLabel || 'ENCORE',
     54,
   );
+  const showAiBadge = params.showAiBadge ?? true;
 
   const accentHex = `0x${params.accentColor.slice(1).toLowerCase()}`;
   const { r: ar, g: ag, b: ab } = parseHexRgb(params.accentColor);
-  const ffmpegBin = resolveFfmpegBin();
+  const relLuminance = (0.2126 * ar + 0.7152 * ag + 0.0722 * ab) / 255;
+  const isHighLuminanceAccent = relLuminance > 0.82;
+  // Prevent near-white accents (#ffffff) from washing out the dark backdrop or merging waves_body into waves_peak.
+  const glowR = isHighLuminanceAccent ? Math.round(ar * 0.34) : ar;
+  const glowG = isHighLuminanceAccent ? Math.round(ag * 0.36) : ag;
+  const glowB = isHighLuminanceAccent ? Math.round(ab * 0.44) : ab;
+  const waveBodyHex = isHighLuminanceAccent ? '0x8e95a8' : accentHex;
+  const wavePeakHex = isHighLuminanceAccent ? '0xffffff' : '0xf3f2ee';
+  const freqHex = isHighLuminanceAccent ? '0xd8dce8' : accentHex;
+
+  const ffmpegBin = params.ffmpegBin?.trim() || resolveFfmpegBin();
   const boldFontPath = resolveFontPath();
   const mediumFontPath = resolveMediumFontPath();
   const boldFontArg = boldFontPath ? `fontfile=${escapeLavfiPath(boldFontPath)}:` : '';
@@ -465,12 +491,15 @@ export async function renderUgcClip(
 
     const captionFiles = captionBlocks.map((_, idx) => path.join(tmpDir, `caption-${idx}.txt`));
 
-    await Promise.all([
+    const fileWrites: Array<Promise<void>> = [
       writeFile(artistFile, editorialHeadline, 'utf8'),
       writeFile(sublineFile, editorialSubline, 'utf8'),
-      writeFile(aiLabelFile, AI_GENERATED_LABEL, 'utf8'),
       ...captionBlocks.map((block, idx) => writeFile(captionFiles[idx]!, block.text, 'utf8')),
-    ]);
+    ];
+    if (showAiBadge) {
+      fileWrites.push(writeFile(aiLabelFile, AI_GENERATED_LABEL, 'utf8'));
+    }
+    await Promise.all(fileWrites);
 
     const durStr = params.durationSec.toFixed(3);
     const startStr = params.startSec.toFixed(3);
@@ -489,9 +518,9 @@ export async function renderUgcClip(
           // looped for the exact finite frame count at 30fps (never loop=-1), then finished with vignette + grain.
           `color=c=0x0a0b0e:s=108x192:r=${UGC_FPS}:d=0.04,format=rgb24,` +
             `geq=` +
-            `r='clip(10+${ar}*(0.34*exp(-(pow((X-0.50*W)/(0.65*W),2)+pow((Y-0.50*H)/(0.34*H),2)))+0.16*exp(-(pow((X-0.16*W)/(0.55*W),2)+pow((Y-0.16*H)/(0.26*H),2)))+0.08*exp(-(pow((X-0.84*W)/(0.55*W),2)+pow((Y-0.82*H)/(0.26*H),2)))),0,255)':` +
-            `g='clip(11+${ag}*(0.34*exp(-(pow((X-0.50*W)/(0.65*W),2)+pow((Y-0.50*H)/(0.34*H),2)))+0.16*exp(-(pow((X-0.16*W)/(0.55*W),2)+pow((Y-0.16*H)/(0.26*H),2)))+0.08*exp(-(pow((X-0.84*W)/(0.55*W),2)+pow((Y-0.82*H)/(0.26*H),2)))),0,255)':` +
-            `b='clip(15+${ab}*(0.34*exp(-(pow((X-0.50*W)/(0.65*W),2)+pow((Y-0.50*H)/(0.34*H),2)))+0.16*exp(-(pow((X-0.16*W)/(0.55*W),2)+pow((Y-0.16*H)/(0.26*H),2)))+0.08*exp(-(pow((X-0.84*W)/(0.55*W),2)+pow((Y-0.82*H)/(0.26*H),2)))),0,255)',` +
+            `r='clip(10+${glowR}*(0.34*exp(-(pow((X-0.50*W)/(0.65*W),2)+pow((Y-0.50*H)/(0.34*H),2)))+0.16*exp(-(pow((X-0.16*W)/(0.55*W),2)+pow((Y-0.16*H)/(0.26*H),2)))+0.08*exp(-(pow((X-0.84*W)/(0.55*W),2)+pow((Y-0.82*H)/(0.26*H),2)))),0,255)':` +
+            `g='clip(11+${glowG}*(0.34*exp(-(pow((X-0.50*W)/(0.65*W),2)+pow((Y-0.50*H)/(0.34*H),2)))+0.16*exp(-(pow((X-0.16*W)/(0.55*W),2)+pow((Y-0.16*H)/(0.26*H),2)))+0.08*exp(-(pow((X-0.84*W)/(0.55*W),2)+pow((Y-0.82*H)/(0.26*H),2)))),0,255)':` +
+            `b='clip(15+${glowB}*(0.34*exp(-(pow((X-0.50*W)/(0.65*W),2)+pow((Y-0.50*H)/(0.34*H),2)))+0.16*exp(-(pow((X-0.16*W)/(0.55*W),2)+pow((Y-0.16*H)/(0.26*H),2)))+0.08*exp(-(pow((X-0.84*W)/(0.55*W),2)+pow((Y-0.82*H)/(0.26*H),2)))),0,255)',` +
             `scale=${UGC_WIDTH}:${UGC_HEIGHT}:flags=bicubic,` +
             `loop=loop=${totalFrames}:size=1:start=0,setpts=N/${UGC_FPS}/TB,` +
             `vignette=PI/3.2,noise=alls=4:allf=t+u[bg_styled]`,
@@ -512,6 +541,31 @@ export async function renderUgcClip(
       );
     });
 
+    const uiBoxes = [
+      ...(showAiBadge ? [`drawbox=x=80:y=248:w=6:h=48:color=${accentHex}:t=fill`] : []),
+      `drawbox=x=80:y=1335:w=64:h=4:color=${accentHex}:t=fill`,
+      `drawbox=x=80:y=1490:w=840:h=6:color=0xf3f2ee@0.18:t=fill`,
+    ].join(',');
+
+    const textLayers = [
+      ...(showAiBadge
+        ? [
+            // EU AI Act mandatory badge (top-left safe zone x >= 80, y >= 240)
+            `drawtext=${mediumFontArg}textfile=${escapeLavfiPath(aiLabelFile)}:expansion=none:` +
+              `x=102:y=259:fontsize=26:fontcolor=0xf3f2ee:` +
+              `box=1:boxcolor=0x111216@0.82:boxborderw=14`,
+          ]
+        : []),
+      ...captionDrawFilters,
+      // Editorial artist / title + subline anchored above progress bar
+      `drawtext=${boldFontArg}textfile=${escapeLavfiPath(artistFile)}:expansion=none:` +
+        `x=80:y=1355:fontsize=36:fontcolor=0xf3f2ee:` +
+        `shadowcolor=0x000000@0.75:shadowx=0:shadowy=2`,
+      `drawtext=${mediumFontArg}textfile=${escapeLavfiPath(sublineFile)}:expansion=none:` +
+        `x=80:y=1408:fontsize=26:fontcolor=0xa1a4ad:` +
+        `shadowcolor=0x000000@0.65:shadowx=0:shadowy=2`,
+    ].join(',');
+
     // Safe margins for vertical 9:16 video (1080x1920):
     // top >= 240px, bottom >= 380px (y <= 1540), left >= 80px, right >= 160px (x <= 920).
     const filterComplex = [
@@ -519,9 +573,9 @@ export async function renderUgcClip(
       // Normalize audio PTS to 0 (critical when -ss > 0), then split into stereo output + mono visualizers
       `[0:a]asetpts=PTS-STARTPTS,aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,asplit=2[a_out][a_vis_st]`,
       `[a_vis_st]pan=mono|c0=0.5*c0+0.5*c1,asplit=3[a_wave_body][a_wave_peak][a_freq]`,
-      `[a_wave_body]showwaves=s=920x340:mode=cline:draw=full:rate=${UGC_FPS}:colors=${accentHex}:scale=sqrt,setpts=PTS-STARTPTS,format=rgba,colorkey=0x000000:0.06:0.14,colorchannelmixer=aa=0.88[waves_body]`,
-      `[a_wave_peak]showwaves=s=920x240:mode=p2p:draw=full:rate=${UGC_FPS}:colors=0xf3f2ee:scale=sqrt,setpts=PTS-STARTPTS,format=rgba,colorkey=0x000000:0.06:0.14,colorchannelmixer=aa=0.90[waves_peak]`,
-      `[a_freq]showfreqs=s=920x110:mode=bar:ascale=cbrt:fscale=log:colors=${accentHex}:win_size=2048,setpts=PTS-STARTPTS,format=rgba,colorkey=0x000000:0.08:0.15,colorchannelmixer=aa=0.72[freqs]`,
+      `[a_wave_body]showwaves=s=920x340:mode=cline:draw=full:rate=${UGC_FPS}:colors=${waveBodyHex}:scale=sqrt,setpts=PTS-STARTPTS,format=rgba,colorkey=0x000000:0.06:0.14,colorchannelmixer=aa=0.88[waves_body]`,
+      `[a_wave_peak]showwaves=s=920x240:mode=p2p:draw=full:rate=${UGC_FPS}:colors=${wavePeakHex}:scale=sqrt,setpts=PTS-STARTPTS,format=rgba,colorkey=0x000000:0.06:0.14,colorchannelmixer=aa=0.90[waves_peak]`,
+      `[a_freq]showfreqs=s=920x110:mode=bar:ascale=cbrt:fscale=log:colors=${freqHex}:win_size=2048,setpts=PTS-STARTPTS,format=rgba,colorkey=0x000000:0.08:0.15,colorchannelmixer=aa=0.72[freqs]`,
       // Animated 840x6 clip progress fill (clipped inside its 840x6 rail from 0% to 100%)
       `color=c=0x000000@0.0:s=840x6:r=${UGC_FPS}:d=${durStr},format=rgba[prog_rail]`,
       `color=c=${accentHex}:s=840x6:r=${UGC_FPS}:d=${durStr},format=rgba[prog_bar]`,
@@ -530,26 +584,9 @@ export async function renderUgcClip(
       `[bg_styled][waves_body]overlay=x='(W-w)/2':y=810:eof_action=pass[v_wb]`,
       `[v_wb][waves_peak]overlay=x='(W-w)/2':y=860:eof_action=pass[v_w]`,
       `[v_w][freqs]overlay=x='(W-w)/2':y=1180:eof_action=pass[v_wf]`,
-      `[v_wf]` +
-        // Editorial accents inside safe zone: EU AI Act accent bar, artist hairline, progress rail
-        `drawbox=x=80:y=248:w=6:h=48:color=${accentHex}:t=fill,` +
-        `drawbox=x=80:y=1335:w=64:h=4:color=${accentHex}:t=fill,` +
-        `drawbox=x=80:y=1490:w=840:h=6:color=0xf3f2ee@0.18:t=fill[v_ui]`,
+      `[v_wf]${uiBoxes}[v_ui]`,
       `[v_ui][prog_anim]overlay=x=80:y=1490:eof_action=pass[v_prog]`,
-      `[v_prog]` +
-        // EU AI Act mandatory badge (top-left safe zone x >= 80, y >= 240)
-        `drawtext=${mediumFontArg}textfile=${escapeLavfiPath(aiLabelFile)}:expansion=none:` +
-        `x=102:y=259:fontsize=26:fontcolor=0xf3f2ee:` +
-        `box=1:boxcolor=0x111216@0.82:boxborderw=14,` +
-        // Kinetic sequential captions
-        `${captionDrawFilters.join(',')},` +
-        // Editorial artist / title + subline anchored above progress bar
-        `drawtext=${boldFontArg}textfile=${escapeLavfiPath(artistFile)}:expansion=none:` +
-        `x=80:y=1355:fontsize=36:fontcolor=0xf3f2ee:` +
-        `shadowcolor=0x000000@0.75:shadowx=0:shadowy=2,` +
-        `drawtext=${mediumFontArg}textfile=${escapeLavfiPath(sublineFile)}:expansion=none:` +
-        `x=80:y=1408:fontsize=26:fontcolor=0xa1a4ad:` +
-        `shadowcolor=0x000000@0.65:shadowx=0:shadowy=2[v_out]`,
+      `[v_prog]${textLayers}[v_out]`,
     ].join(';');
 
     const inputArgs = [
@@ -566,7 +603,7 @@ export async function renderUgcClip(
     ];
 
     if (brollPath) {
-      inputArgs.push('-stream_loop', '-1', '-t', durStr, '-i', brollPath);
+      inputArgs.push('-stream_loop', '-1', '-t', durStr, '-an', '-i', brollPath);
     }
 
     const args = [

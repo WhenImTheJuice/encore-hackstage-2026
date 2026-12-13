@@ -28,6 +28,7 @@ export function SphereViz({
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState(0);
+  const [mountedSize, setMountedSize] = useState(0);
   const p = usePlayer();
   useEffect(() => {
     const el = box.current;
@@ -35,14 +36,23 @@ export function SphereViz({
     const ro = new ResizeObserver(([e]) => {
       const r = e.contentRect;
       // Her spikes + glow reach ~2x her body when the music hits, so the body takes ~half the box.
-      setSize(Math.max(0, Math.round((Math.min(r.width, r.height) * scale * body) / 8) * 8));
+      const next = Math.max(0, Math.round((Math.min(r.width, r.height) * scale * body) / 8) * 8);
+      setSize(next);
+      if (next >= 32) setMountedSize(next);
     });
     ro.observe(el);
     return () => ro.disconnect();
   }, [scale, body]);
   return (
     <div ref={box} className={`sphere-box ${className}`} aria-hidden>
-      {size >= 32 && <SphereInner size={size} color={SPHERE_COLORS[tone]} active={playing && p.playing && p.live} />}
+      {mountedSize >= 32 && (
+        <SphereInner
+          size={mountedSize}
+          color={SPHERE_COLORS[tone]}
+          active={playing && p.playing && p.live && size >= 32}
+          paused={size < 32}
+        />
+      )}
     </div>
   );
 }

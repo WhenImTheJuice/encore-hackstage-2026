@@ -88,7 +88,7 @@ export async function getOrCreateVoter(req: Request): Promise<ResolvedVoter> {
   );
   const id = res.rows[0]?.id;
   if (!id) throw new Error('voter insert returned no id');
-  return { voterId: id, dataOrigin: 'live_room', setCookie: createVoterCookieHeader(id, 'live_room') };
+  return { voterId: id, dataOrigin: 'live_room', setCookie: createVoterCookieHeader(id, 'live_room', req) };
 }
 
 /** Appends a Set-Cookie header to a Response. */

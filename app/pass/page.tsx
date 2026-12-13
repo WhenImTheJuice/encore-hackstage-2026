@@ -1,6 +1,7 @@
 "use client";
 // Fan pass: anonymous room session or a verified ticket (hashed server-side). No names, no email.
 import { Check, ScanLine } from "lucide-react";
+import Link from "next/link";
 import QRCode from "qrcode";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
@@ -14,7 +15,7 @@ import { L } from "@/lib/labels";
 import { actions, useAppState, useCopy } from "@/lib/store";
 import { hasTicketParam, useTicketFromUrl } from "@/lib/ticket";
 import { useApi } from "@/lib/useApi";
-import { GENRES } from "@/shared/taxonomy";
+import { BREAK_STAGE_NAMES, GENRES, type BreakStageName } from "@/shared/taxonomy";
 
 export default function PassPage() {
   return (
@@ -28,6 +29,12 @@ function Pass() {
   const t = useCopy();
   const s = useAppState();
   const params = useSearchParams();
+  const rawStage = params.get("stage");
+  const returnStage: BreakStageName | null =
+    rawStage && (BREAK_STAGE_NAMES as readonly string[]).includes(rawStage)
+      ? (rawStage as BreakStageName)
+      : null;
+
   const voter = useApi("voter", async () => {
     if (!hasTicketParam(params)) await ensureVoter();
     return api.voterInfo();
@@ -53,17 +60,39 @@ function Pass() {
 
   const verify = async (raw: string) => {
     const c = raw.trim().toUpperCase();
-    if (!/^[A-Z0-9_-]{4,64}$/.test(c)) return setBad(true);
+    if (!/^[A-Z0-9_-]{4,64}$/.test(c)) {
+      setBad(true);
+      toast(t.fan.ticketBad, "err");
+      return;
+    }
     setBusy(true);
     try {
       await api.ticket(c);
       setCode("");
+      setBad(false);
       setScanOpen(false);
       toast(t.fan.ticketOk);
       await voter.reload();
     } catch (e) {
       setBad(true);
-      if ((e as ApiError).status === 429) toast(t.common.error);
+      if ((e as ApiError).status === 429) toast(t.common.error, "err");
+      else toast(t.fan.ticketBad, "err");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const claimWithToken = async (token: string) => {
+    setBusy(true);
+    try {
+      await api.claimTicket(token);
+      setBad(false);
+      setScanOpen(false);
+      toast(t.fan.ticketOk);
+      await voter.reload();
+    } catch {
+      setBad(true);
+      toast(t.fan.ticketBad, "err");
     } finally {
       setBusy(false);
     }
@@ -93,7 +122,7 @@ function Pass() {
           <div className="pass-fields">
             <div>
               <span className="eyebrow">{t.fan.passTitle}</span>
-              <b style={isTicket ? { color: "var(--green)" } : undefined}>{isTicket ? t.fan.ticketHolder.split(" ")[0] : t.fan.room}</b>
+              <b style={isTicket ? { color: "var(--green)" } : undefined}>{isTicket ? t.fan.verified : t.fan.room}</b>
             </div>
             <div>
               <span className="eyebrow">{t.fan.heard}</span>
@@ -113,15 +142,26 @@ function Pass() {
           <section>
             <h2 className="title-3">{t.fan.addTicket}</h2>
             {isTicket ? (
-              <div className="card ticket-ok">
-                <span className="empty-icon" style={{ width: 34, height: 34, margin: 0 }}>
-                  <Check size={18} strokeWidth={3} />
-                </span>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div className="headline">{t.fan.ticketOk}</div>
-                  <div className="subhead">{t.fan.canVote}</div>
+              <>
+                <div className="card ticket-ok">
+                  <span className="empty-icon" style={{ width: 34, height: 34, margin: 0 }}>
+                    <Check size={18} strokeWidth={3} />
+                  </span>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div className="headline">{t.fan.ticketOk}</div>
+                    <div className="subhead">{t.fan.canVote}</div>
+                  </div>
                 </div>
-              </div>
+                {returnStage && (
+                  <Link
+                    href={`/break?stage=${encodeURIComponent(returnStage)}`}
+                    className="btn btn-primary"
+                    style={{ marginTop: 12 }}
+                  >
+                    {t.fan.backToStage}
+                  </Link>
+                )}
+              </>
             ) : (
               <>
                 <form
@@ -133,7 +173,7 @@ function Pass() {
                 >
                   <input
                     className="field"
-                    placeholder="HACKSTAGE-2026-0001"
+                    placeholder="ENCORE-2026-0001"
                     value={code}
                     aria-label={t.fan.ticketCode}
                     aria-invalid={bad}
@@ -151,7 +191,7 @@ function Pass() {
                   </button>
                 </form>
                 {bad && (
-                  <p className="subhead" style={{ color: "#ff7a70", marginTop: 8 }}>
+                  <p className="subhead" role="alert" style={{ color: "#ff7a70", marginTop: 8 }}>
                     {t.fan.ticketBad}
                   </p>
                 )}
@@ -181,7 +221,7 @@ function Pass() {
         </div>
       </div>
       <Sheet open={scanOpen} onClose={() => setScanOpen(false)} title={t.fan.scan}>
-        {scanOpen && <QrScanner onCode={(c) => void verify(c)} />}
+        {scanOpen && <QrScanner onCode={(c) => void verify(c)} onClaim={(token: string) => void claimWithToken(token)} />}
       </Sheet>
     </div>
   );

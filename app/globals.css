@@ -22,7 +22,7 @@
   /* Labels (Apple dark) */
   --label: rgba(255, 255, 255, 0.92);
   --label-2: rgba(235, 235, 245, 0.62);
-  --label-3: rgba(235, 235, 245, 0.4);
+  --label-3: rgba(235, 235, 245, 0.58);
   --label-4: rgba(235, 235, 245, 0.22);
 
   /* Brand (Beach, Please! palette, softened) */
@@ -517,8 +517,36 @@ p {
   align-items: center;
   gap: 10px;
 }
+.mobile-controls {
+  display: none;
+}
 .role-btn {
   display: none;
+  width: 38px;
+  height: 38px;
+}
+.lang-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: 38px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--label-3);
+  transition: transform 0.18s var(--ease), color 0.18s var(--ease);
+}
+.lang-pill:active {
+  transform: scale(0.94);
+}
+.lang-pill .on {
+  color: var(--label);
+}
+.lang-pill .lang-sep {
+  opacity: 0.45;
 }
 .back-bar {
   display: flex;
@@ -574,7 +602,7 @@ p {
   }
   .main {
     margin-left: 0;
-    padding: calc(14px + env(safe-area-inset-top, 0px)) var(--pad) calc(150px + var(--safe-b));
+    padding: calc(14px + env(safe-area-inset-top, 0px)) var(--pad) calc(172px + var(--safe-b));
   }
   .page-head {
     align-items: center;
@@ -583,6 +611,12 @@ p {
   .large-title {
     font-size: 32px;
     line-height: 38px;
+  }
+  .mobile-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
   }
   .role-btn {
     display: grid;
@@ -1119,6 +1153,14 @@ textarea.field {
   width: 14px;
   height: 14px;
 }
+@media (hover: none) {
+  .row-index .idx-num {
+    opacity: 0;
+  }
+  .row-index .idx-play {
+    opacity: 0.92;
+  }
+}
 
 /* equalizer glyph for "now playing" rows */
 .eq {
@@ -1190,7 +1232,7 @@ textarea.field {
 .scrim {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  z-index: 65;
   background: rgba(0, 0, 0, 0.5);
   display: grid;
   place-items: center;
@@ -1240,6 +1282,8 @@ textarea.field {
   }
   .sheet {
     width: 100%;
+    max-height: calc(100dvh - 24px - var(--safe-b));
+    padding-bottom: calc(26px + var(--safe-b));
     border-radius: 32px;
     animation: sheetUp 0.45s var(--sheet) both;
   }
@@ -1249,8 +1293,8 @@ textarea.field {
 }
 
 .menu {
-  position: absolute;
-  z-index: 50;
+  position: fixed;
+  z-index: 70;
   min-width: 200px;
   padding: 6px;
   border-radius: 14px;
@@ -1292,7 +1336,7 @@ textarea.field {
 .toasts {
   position: fixed;
   z-index: 80;
-  top: calc(16px + env(safe-area-inset-top, 0px));
+  top: calc(92px + env(safe-area-inset-top, 0px));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -1300,17 +1344,23 @@ textarea.field {
   align-items: center;
   gap: 8px;
   pointer-events: none;
+  max-width: calc(100vw - 24px);
+}
+@media (max-width: 899px) {
+  .toasts {
+    top: calc(62px + env(safe-area-inset-top, 0px));
+  }
 }
 .toast {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 42px;
-  padding: 0 18px 0 14px;
+  min-height: 42px;
+  padding: 10px 18px 10px 14px;
   border-radius: 999px;
   font-size: 14px;
   font-weight: 600;
-  white-space: nowrap;
+  max-width: calc(100vw - 24px);
   animation: toastIn 0.45s var(--spring) both;
 }
 .toast.out {
@@ -1319,7 +1369,11 @@ textarea.field {
 .toast svg {
   width: 18px;
   height: 18px;
+  flex: none;
   color: var(--green);
+}
+.toast.toast-err svg {
+  color: var(--red);
 }
 
 .empty {
@@ -1751,4 +1805,28 @@ textarea.field {
 .embed-head .icon-btn svg {
   width: 18px;
   height: 18px;
+}
+
+@media (pointer: coarse) {
+  .btn-sm {
+    min-height: 44px;
+  }
+  .icon-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .sheet-close,
+  .role-dot,
+  .add-btn,
+  .role-btn {
+    width: 44px;
+    height: 44px;
+  }
+  .lang-pill {
+    min-width: 44px;
+    height: 44px;
+  }
+  .filter {
+    min-height: 44px;
+  }
 }

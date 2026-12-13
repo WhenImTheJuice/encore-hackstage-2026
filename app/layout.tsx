@@ -9,7 +9,7 @@ import { APP_NAME } from "@/lib/copy";
 
 export const metadata: Metadata = {
   title: APP_NAME,
-  description: "Blind listening for new music.",
+  description: "Descoperă muzică nouă după sunet.",
   appleWebApp: { capable: true, title: APP_NAME, statusBarStyle: "black-translucent" },
 };
 

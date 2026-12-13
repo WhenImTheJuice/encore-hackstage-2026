@@ -14,6 +14,8 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(req: Request): Promise<Response> {
   return handle('artist:links', async () => {
+    const limited = enforceRateLimit(req, 'artist:links:get', 120, 60_000);
+    if (limited) return limited;
     const artistId = await currentArtistId(req);
     if (!artistId) return jsonOk({ links: [] });
     const r = await query<LinkRow & { track_id: string | null }>(
@@ -53,12 +55,17 @@ export async function POST(req: Request): Promise<Response> {
       trackId = input.trackId;
     }
     const r = await query<LinkRow & { track_id: string | null }>(
-      `INSERT INTO artist_links (artist_id, track_id, platform, url, embed_url, title, author, artwork_url)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-       ON CONFLICT (artist_id, url) DO UPDATE
-         SET track_id = COALESCE(EXCLUDED.track_id, artist_links.track_id), title = EXCLUDED.title,
-             author = EXCLUDED.author, artwork_url = EXCLUDED.artwork_url, embed_url = EXCLUDED.embed_url
-       RETURNING *`,
+      `WITH upserted AS (
+         INSERT INTO artist_links (artist_id, track_id, platform, url, embed_url, title, author, artwork_url)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         ON CONFLICT (artist_id, url) DO UPDATE
+           SET track_id = COALESCE(EXCLUDED.track_id, artist_links.track_id), title = EXCLUDED.title,
+               author = EXCLUDED.author, artwork_url = EXCLUDED.artwork_url, embed_url = EXCLUDED.embed_url
+         RETURNING *
+       )
+       SELECT u.*, a.stage_name
+         FROM upserted u
+         JOIN artists a ON a.id = u.artist_id`,
       [artistId, trackId, link.platform, link.url, link.embedUrl, meta.title, meta.author, meta.artworkUrl],
     );
     const row = r.rows[0]!;

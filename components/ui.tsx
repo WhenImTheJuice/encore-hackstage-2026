@@ -1,8 +1,9 @@
 "use client";
-import { CircleCheck, X } from "lucide-react";
+import { AlertCircle, CircleCheck, X } from "lucide-react";
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -11,6 +12,12 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useCopy } from "@/lib/store";
+
+const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+const FOCUSABLE =
+  'a[href], button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])';
+let openSheets = 0;
+let savedBodyOverflow = "";
 
 // ---------------------------------------------------------------- Segmented
 export function Segmented<T extends string>({
@@ -109,11 +116,54 @@ export function Sheet({
     }
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (!open) return;
+    if (openSheets === 0) {
+      savedBodyOverflow = document.body.style.overflow;
+      document.body.style.overflow = "hidden";
+    }
+    openSheets++;
+    return () => {
+      openSheets = Math.max(0, openSheets - 1);
+      if (openSheets === 0) {
+        document.body.style.overflow = savedBodyOverflow;
+      }
+    };
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
     const prev = document.activeElement as HTMLElement | null;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        onCloseRef.current();
+        return;
+      }
+      if (e.key === "Tab" && panel.current) {
+        const nodes = Array.from(panel.current.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+          (el) => el.offsetParent !== null || el.getClientRects().length > 0,
+        );
+        if (nodes.length === 0) {
+          e.preventDefault();
+          panel.current.focus();
+          return;
+        }
+        const first = nodes[0]!;
+        const last = nodes[nodes.length - 1]!;
+        const active = document.activeElement as HTMLElement | null;
+        if (e.shiftKey) {
+          if (!active || active === first || !panel.current.contains(active)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (!active || active === last || !panel.current.contains(active)) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
     window.addEventListener("keydown", onKey);
     const first = panel.current?.querySelector<HTMLElement>("input, textarea, button:not(.sheet-close)");
@@ -122,7 +172,7 @@ export function Sheet({
       window.removeEventListener("keydown", onKey);
       prev?.focus?.({ preventScroll: true });
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!mounted) return null;
   return createPortal(
@@ -157,41 +207,109 @@ export function Menu({
   up?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ top: number; left: number; origin: string; maxHeight: number } | null>(null);
+  const anchorRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setOpen(false), []);
+
+  const updatePos = useCallback(() => {
+    const anchor = anchorRef.current;
+    const menu = menuRef.current;
+    if (!anchor || !menu) return;
+    const tr = anchor.getBoundingClientRect();
+    const mr = menu.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const PAD = 8;
+    const GAP = 6;
+
+    const spaceAbove = tr.top - GAP - PAD;
+    const spaceBelow = vh - tr.bottom - GAP - PAD;
+    const placeUp = up ? !(spaceAbove < mr.height && spaceBelow > spaceAbove) : spaceBelow < mr.height && spaceAbove > spaceBelow;
+
+    let top = placeUp ? tr.top - GAP - mr.height : tr.bottom + GAP;
+    top = Math.max(PAD, Math.min(vh - mr.height - PAD, top));
+
+    let left = align === "left" ? tr.left : tr.right - mr.width;
+    left = Math.max(PAD, Math.min(vw - mr.width - PAD, left));
+
+    setPos({
+      top,
+      left,
+      origin: `${placeUp ? "bottom" : "top"} ${align}`,
+      maxHeight: Math.max(120, vh - PAD * 2),
+    });
+  }, [align, up]);
+
+  useIsoLayoutEffect(() => {
+    if (!open) {
+      setPos(null);
+      return;
+    }
+    updatePos();
+    const onResize = () => updatePos();
+    window.addEventListener("resize", onResize);
+    window.addEventListener("scroll", onResize, true);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("scroll", onResize, true);
+    };
+  }, [open, updatePos]);
+
   useEffect(() => {
     if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (!anchorRef.current?.contains(target) && !menuRef.current?.contains(target)) {
+        setOpen(false);
+      }
     };
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("mousedown", onDown);
+    document.addEventListener("pointerdown", onDown);
     window.addEventListener("keydown", onKey);
     return () => {
-      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("pointerdown", onDown);
       window.removeEventListener("keydown", onKey);
     };
   }, [open]);
+
   return (
-    <div ref={ref} style={{ position: "relative" }}>
+    <div ref={anchorRef} style={{ position: "relative" }}>
       {trigger(() => setOpen((o) => !o), open)}
-      {open && (
-        <div
-          className="menu glass"
-          role="menu"
-          style={{ [up ? "bottom" : "top"]: "calc(100% + 6px)", [align]: 0, transformOrigin: `${up ? "bottom" : "top"} ${align}` } as CSSProperties}
-        >
-          {children(close)}
-        </div>
-      )}
+      {open &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={menuRef}
+            className="menu glass"
+            role="menu"
+            style={
+              {
+                position: "fixed",
+                zIndex: 70,
+                top: pos ? pos.top : -9999,
+                left: pos ? pos.left : -9999,
+                maxHeight: pos ? pos.maxHeight : undefined,
+                overflowY: "auto",
+                visibility: pos ? "visible" : "hidden",
+                transformOrigin: pos ? pos.origin : `${up ? "bottom" : "top"} ${align}`,
+              } as CSSProperties
+            }
+          >
+            {children(close)}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
 
 // ---------------------------------------------------------------- Toasts
+export type ToastTone = "ok" | "err";
 interface ToastItem {
   id: number;
   text: string;
+  tone: ToastTone;
   out?: boolean;
 }
 let toasts: ToastItem[] = [];
@@ -199,9 +317,9 @@ const toastSubs = new Set<() => void>();
 const emitToasts = () => toastSubs.forEach((f) => f());
 let toastId = 0;
 
-export function toast(text: string) {
+export function toast(text: string, tone: ToastTone = "ok") {
   const id = ++toastId;
-  toasts = [...toasts.slice(-2), { id, text }];
+  toasts = [...toasts.slice(-2), { id, text, tone }];
   emitToasts();
   setTimeout(() => {
     toasts = toasts.map((t) => (t.id === id ? { ...t, out: true } : t));
@@ -226,8 +344,8 @@ export function Toaster() {
   return (
     <div className="toasts" aria-live="polite">
       {list.map((t) => (
-        <div key={t.id} className={`toast glass glass-thick ${t.out ? "out" : ""}`}>
-          <CircleCheck strokeWidth={2.4} />
+        <div key={t.id} className={`toast glass glass-thick ${t.tone === "err" ? "toast-err" : ""} ${t.out ? "out" : ""}`}>
+          {t.tone === "err" ? <AlertCircle strokeWidth={2.4} /> : <CircleCheck strokeWidth={2.4} />}
           {t.text}
         </div>
       ))}
@@ -270,4 +388,5 @@ export function useCountUp(value: number, ms = 900) {
   return shown;
 }
 
-export const nf = (n: number) => new Intl.NumberFormat("ro-RO").format(n);
+export const nf = (n: number, lang: "ro" | "en" = "ro") =>
+  new Intl.NumberFormat(lang === "en" ? "en-US" : "ro-RO").format(n);

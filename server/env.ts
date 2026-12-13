@@ -52,6 +52,13 @@ const EnvSchema = z
     UGC_WORKER_URL: withDefault(z.string().url(), 'http://127.0.0.1:4100'),
     UGC_WORKER_SECRET: optionalSecret(16),
     UGC_WORKER_PORT: withDefault(z.coerce.number().int().min(1).max(65535), 4100),
+    UGC_ALLOW_LOCAL_FALLBACK: z.preprocess(
+      emptyToUndefined,
+      z
+        .enum(['0', '1', 'true', 'false'])
+        .transform((v) => v === '1' || v === 'true')
+        .default('0'),
+    ),
     FFMPEG_BIN: optionalString,
     FFPROBE_BIN: optionalString,
 

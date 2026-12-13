@@ -34,6 +34,7 @@ export const UgcWorkerRenderRequestSchema = z.object({
     .string()
     .regex(/^#[0-9a-fA-F]{6}$/)
     .default('#ff4d2e'),
+  showAiBadge: z.boolean().optional(),
 });
 
 export const UgcWorkerRenderResponseSchema = z.object({
@@ -383,6 +384,7 @@ export function buildServer(options?: { secret?: string; logger?: boolean }): Fa
         trackTitle: payload.trackTitle,
         genreLabel: payload.genreLabel,
         accentColor: payload.accentColor,
+        showAiBadge: payload.showAiBadge,
         signal: renderAbort.signal,
       });
 

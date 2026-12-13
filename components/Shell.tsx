@@ -3,7 +3,6 @@ import {
   ChartNoAxesColumnIncreasing,
   Check,
   ChevronLeft,
-  Columns2,
   Disc3,
   Headphones,
   Inbox,
@@ -24,9 +23,10 @@ import {
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, ensureRole, forgetRoles } from "@/lib/api";
 import { APP_NAME, type Copy } from "@/lib/copy";
+import { libChanged } from "@/lib/encore";
 import { advance, hasNext, openEmbed, playNext } from "@/lib/music";
 import { engine, usePlayer, usePlayTime } from "@/lib/player";
 import { isBlindPath, nav, roleFor, setStoredRole, useStoredRole, type Role } from "@/lib/role";
@@ -52,6 +52,8 @@ interface Item {
   icon: LucideIcon;
 }
 
+const InitialRoleCtx = createContext<Role>("fan");
+
 const I = {
   vote: { href: "/vote", key: "vote", icon: Headphones },
   library: { href: "/library", key: "library", icon: Library },
@@ -61,7 +63,6 @@ const I = {
   profile: { href: "/artist", key: "artist", icon: UserRound },
   upload: { href: "/upload", key: "upload", icon: Upload },
   inbox: { href: "/dashboard", key: "dashboard", icon: Inbox },
-  compare: { href: "/dashboard/compare", key: "compare", icon: Columns2 },
   review: { href: "/dashboard/review", key: "review", icon: ShieldCheck },
   top: { href: "/dashboard/top", key: "top", icon: ChartNoAxesColumnIncreasing },
   dj: { href: "/dj", key: "dj", icon: SlidersVertical },
@@ -75,7 +76,7 @@ const SECTIONS: Record<Role, { title?: SectionKey; items: Item[] }[]> = {
   fan: [{ items: FAN }],
   artist: [{ items: FAN }, { title: "studio", items: [I.profile, I.upload] }],
   label: [
-    { title: "ar", items: [I.inbox, I.compare, I.top] },
+    { title: "ar", items: [I.inbox, I.top] },
     { title: "admin", items: [I.review] },
     { title: "festival", items: [I.dj, I.stats] },
   ],
@@ -84,14 +85,30 @@ const SECTIONS: Record<Role, { title?: SectionKey; items: Item[] }[]> = {
 const TABS: Record<Role, Item[]> = {
   fan: FAN,
   artist: [I.vote, I.library, I.lineup, I.profile, I.upload],
-  label: [I.inbox, I.compare, I.review, I.top, I.dj],
+  label: [I.inbox, I.review, I.top, I.dj, I.stats],
 };
 
 const ROLE_ICON: Record<Role, LucideIcon> = { fan: Headphones, artist: MicVocal, label: Disc3 };
 
-function activeHref(path: string, items: Item[]) {
+function useFromParam(path: string) {
+  const [from, setFrom] = useState<string | null>(null);
+  useEffect(() => {
+    const read = () => setFrom(new URLSearchParams(window.location.search).get("from"));
+    read();
+    window.addEventListener("popstate", read);
+    return () => window.removeEventListener("popstate", read);
+  }, [path]);
+  return from;
+}
+
+function activeHref(path: string, items: Item[], from?: string | null) {
   const hits = items.filter((n) => path === n.href || path.startsWith(n.href + "/"));
-  return hits.sort((a, b) => b.href.length - a.href.length)[0]?.href;
+  const best = hits.sort((a, b) => b.href.length - a.href.length)[0]?.href;
+  if (best === "/dashboard" && path !== "/dashboard") {
+    if (from === "top" && items.some((n) => n.href === "/dashboard/top")) return "/dashboard/top";
+    if (from === "review" && items.some((n) => n.href === "/dashboard/review")) return "/dashboard/review";
+  }
+  return best;
 }
 
 /** Role switch exists only on the demo laptop; phones on the Wi-Fi get the fan app. */
@@ -116,11 +133,15 @@ function useReset() {
   const router = useRouter();
   return async () => {
     engine.stop();
+    openEmbed(null);
     await fetch("/api/demo/role", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ role: "reset" }) }).catch(() => {});
+    setStoredRole("fan");
     forgetRoles();
     clearApiCache();
     actions.reset();
+    libChanged();
     toast(t.common.resetDone);
+    router.push("/vote");
     router.refresh();
   };
 }
@@ -137,6 +158,7 @@ function RoleList({ role, onPick }: { role: Role; onPick: () => void }) {
             key={r}
             role="menuitemradio"
             aria-checked={r === role}
+            aria-label={t.roles[r]}
             className="role-row"
             onClick={() => {
               onPick();
@@ -168,7 +190,7 @@ function RoleDot({ role }: { role: Role }) {
       up
       align="left"
       trigger={(open, isOpen) => (
-        <button className={`role-dot r-${role}`} onClick={open} aria-expanded={isOpen} aria-label={`${t.roles[role]}: schimbă rolul`} title={t.roles[role]}>
+        <button className={`role-dot r-${role}`} onClick={open} aria-expanded={isOpen} aria-label={`${t.roles[role]}: ${t.common.switchRole}`} title={t.roles[role]}>
           <Icon strokeWidth={2.4} />
         </button>
       )}
@@ -194,8 +216,9 @@ function RoleDot({ role }: { role: Role }) {
 
 function LangSwitch() {
   const s = useAppState();
+  const t = useCopy();
   return (
-    <div className="lang" role="group" aria-label="Language">
+    <div className="lang" role="group" aria-label={t.common.language}>
       {(["ro", "en"] as const).map((l) => (
         <button key={l} aria-pressed={s.lang === l} onClick={() => actions.setLang(l)}>
           {l.toUpperCase()}
@@ -205,12 +228,41 @@ function LangSwitch() {
   );
 }
 
-function Sidebar({ role, path, canSwitch }: { role: Role; path: string; canSwitch: boolean }) {
+function MobileLangPill() {
+  const { lang } = useAppState();
+  const t = useCopy();
+  const next = lang === "ro" ? "en" : "ro";
+  return (
+    <button
+      type="button"
+      className="lang-pill glass glass-thick"
+      onClick={() => actions.setLang(next)}
+      aria-label={`${t.common.language}: ${next.toUpperCase()}`}
+      title={`${t.common.language}: ${next.toUpperCase()}`}
+    >
+      <span className={lang === "ro" ? "on" : undefined}>RO</span>
+      <span className="lang-sep" aria-hidden>/</span>
+      <span className={lang === "en" ? "on" : undefined}>EN</span>
+    </button>
+  );
+}
+
+function Sidebar({ role, path, from, canSwitch }: { role: Role; path: string; from: string | null; canSwitch: boolean }) {
   const t = useCopy();
   const all = SECTIONS[role].flatMap((s) => s.items);
-  const active = activeHref(path, all);
-  const pending = useApi(role === "label" ? "label:pending" : null, () =>
-    api.dashboardTracks({ mode: "unsorted", enableAntiBias: false }).then((r) => r.tracks.filter((x) => x.moderation === "pending").length),
+  const active = activeHref(path, all, from);
+  const [desktop, setDesktop] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 900px)");
+    const sync = () => setDesktop(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+  const pending = useApi(
+    role === "label" && desktop ? "label:pending" : null,
+    () =>
+      api.dashboardTracks({ mode: "unsorted", enableAntiBias: false }).then((r) => r.tracks.filter((x) => x.moderation === "pending").length),
     { refreshMs: 15000 },
   );
   useEffect(() => {
@@ -250,10 +302,10 @@ function Sidebar({ role, path, canSwitch }: { role: Role; path: string; canSwitc
   );
 }
 
-function TabBar({ role, path }: { role: Role; path: string }) {
+function TabBar({ role, path, from }: { role: Role; path: string; from: string | null }) {
   const t = useCopy();
   const items = TABS[role];
-  const active = activeHref(path, items);
+  const active = activeHref(path, items, from);
   return (
     <nav className="tabbar glass glass-thick" aria-label="Tabs">
       {items.map((n) => {
@@ -269,10 +321,11 @@ function TabBar({ role, path }: { role: Role; path: string }) {
   );
 }
 
-/** Phone-width avatar button (top right, like Apple Music): role on the laptop, language everywhere. */
+/** Phone-width top controls (top right, like Apple Music): 1-tap RO/EN toggle + role/settings button. */
 export function RoleButton({ style }: { style?: React.CSSProperties }) {
   const path = usePathname();
-  const stored = useStoredRole("fan");
+  const initialRole = useContext(InitialRoleCtx);
+  const stored = useStoredRole(initialRole);
   const role = roleFor(path, stored);
   const t = useCopy();
   const canSwitch = useCanSwitch();
@@ -281,9 +334,17 @@ export function RoleButton({ style }: { style?: React.CSSProperties }) {
   const Icon = ROLE_ICON[role];
   return (
     <>
-      <button className={`role-btn icon-btn glass glass-thick r-${role}`} style={{ width: 38, height: 38, ...style }} aria-label={t.roles[role]} onClick={() => setOpen(true)}>
-        <Icon size={18} strokeWidth={2.2} />
-      </button>
+      <div className="mobile-controls" style={style}>
+        <MobileLangPill />
+        <button
+          type="button"
+          className={`role-btn icon-btn glass glass-thick r-${role}`}
+          aria-label={t.roles[role]}
+          onClick={() => setOpen(true)}
+        >
+          <Icon size={18} strokeWidth={2.2} />
+        </button>
+      </div>
       <Sheet open={open} onClose={() => setOpen(false)} title={APP_NAME}>
         {canSwitch && (
           <div className="role-menu role-menu-sheet">
@@ -308,34 +369,42 @@ function Capsule() {
   const p = usePlayer();
   const time = usePlayTime(p.key);
   const t = useCopy();
-  const router = useRouter();
   useEffect(() => {
-    if (p.error) toast(t.common.error);
+    if (p.error) toast(t.common.error, "err");
   }, [p.error]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!p.key || !p.meta) return null;
   const pct = p.duration ? Math.min(1, time / p.duration) : 0;
   const meta = p.meta;
+  const lcdInner = (
+    <>
+      {meta.cover !== undefined && !meta.masked && <Cover seed={meta.cover} src={meta.coverUrl} size={40} radius={6} />}
+      {meta.masked && (
+        <div className="cover" style={{ width: 40, height: 40, display: "grid", placeItems: "center", background: "rgba(255,255,255,.08)", fontWeight: 800 }}>
+          {meta.title}
+        </div>
+      )}
+      <div className="lcd-text">
+        <div className="lcd-title ellipsis">{meta.title}</div>
+        {meta.subtitle && <div className="lcd-sub ellipsis">{meta.subtitle}</div>}
+        <div className="lcd-bar">
+          <i style={{ transform: `scaleX(${pct})` }} />
+        </div>
+      </div>
+      <span className="lcd-time num">{meta.full ? `-${mmss(Math.max(0, p.duration - time))}` : mmss(time)}</span>
+    </>
+  );
   return (
     <div className="capsule glass" role="region" aria-label="Player">
       <button className="play-circle" onClick={() => engine.toggle()} aria-label={p.playing ? t.common.pause : t.common.play}>
         {p.playing || p.loading ? <PauseGlyph /> : <PlayGlyph style={{ marginLeft: 2 }} />}
       </button>
-      <div className={`lcd${meta.href ? " lcd-link" : ""}`} onClick={() => meta.href && router.push(meta.href)}>
-        {meta.cover !== undefined && !meta.masked && <Cover seed={meta.cover} src={meta.coverUrl} size={40} radius={6} />}
-        {meta.masked && (
-          <div className="cover" style={{ width: 40, height: 40, display: "grid", placeItems: "center", background: "rgba(255,255,255,.08)", fontWeight: 800 }}>
-            {meta.title}
-          </div>
-        )}
-        <div className="lcd-text">
-          <div className="lcd-title ellipsis">{meta.title}</div>
-          {meta.subtitle && <div className="lcd-sub ellipsis">{meta.subtitle}</div>}
-          <div className="lcd-bar">
-            <i style={{ transform: `scaleX(${pct})` }} />
-          </div>
-        </div>
-        <span className="lcd-time num">{meta.full ? `-${mmss(Math.max(0, p.duration - time))}` : mmss(time)}</span>
-      </div>
+      {meta.href ? (
+        <Link href={meta.href} className="lcd lcd-link">
+          {lcdInner}
+        </Link>
+      ) : (
+        <div className="lcd">{lcdInner}</div>
+      )}
       {meta.full && hasNext() && (
         <button className="icon-btn cap-next" onClick={() => playNext()} aria-label={t.common.next}>
           <NextGlyph />
@@ -350,6 +419,7 @@ function Capsule() {
 
 export function Shell({ children, initialRole = "fan" }: { children: ReactNode; initialRole?: Role }) {
   const path = usePathname();
+  const from = useFromParam(path);
   const router = useRouter();
   const stored = useStoredRole(initialRole);
   const role = roleFor(path, stored);
@@ -377,10 +447,15 @@ export function Shell({ children, initialRole = "fan" }: { children: ReactNode; 
     if (isBlindPath(path)) openEmbed(null);
   }, [path]);
 
-  // Keep the remembered role in step with role-only pages (e.g. a link straight to /dashboard).
+  // Keep the remembered role in step with role-only pages (only when path actually transitions,
+  // never clobbering stored while leaving /artist or /dashboard via role switch).
+  const syncedPath = useRef<string | null>(null);
   useEffect(() => {
-    if (role !== stored && (role === "label" || role === "artist") && canSwitch) setStoredRole(role);
-  }, [role, stored, canSwitch]);
+    if (!canSwitch || syncedPath.current === path) return;
+    syncedPath.current = path;
+    const implied = roleFor(path, stored);
+    if (implied !== stored && (implied === "label" || implied === "artist")) setStoredRole(implied);
+  }, [path, canSwitch, stored]);
 
   // The session each role needs (demo switch, laptop only).
   useEffect(() => {
@@ -395,25 +470,25 @@ export function Shell({ children, initialRole = "fan" }: { children: ReactNode; 
 
   if (bare)
     return (
-      <>
+      <InitialRoleCtx.Provider value={initialRole}>
         <PlayerHost />
         {children}
-      </>
+      </InitialRoleCtx.Provider>
     );
 
   return (
-    <>
+    <InitialRoleCtx.Provider value={initialRole}>
       <div className="ambient" aria-hidden />
       <PlayerHost />
       <div className="app" data-role={role}>
-        <Sidebar role={role} path={path} canSwitch={canSwitch} />
+        <Sidebar role={role} path={path} from={from} canSwitch={canSwitch} />
         <main className="main">{children}</main>
-        <TabBar role={role} path={path} />
+        <TabBar role={role} path={path} from={from} />
         {!isBlindPath(path) && <Capsule />}
         {!isBlindPath(path) && <EmbedDock />}
       </div>
       <Toaster />
-    </>
+    </InitialRoleCtx.Provider>
   );
 }
 

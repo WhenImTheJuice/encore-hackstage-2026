@@ -7,7 +7,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { createReadStream, type ReadStream } from 'node:fs';
-import { mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { PLATFORM_LIMITS } from '@/shared/taxonomy';
 import { getEnv, getLocalStorageRoot } from '@/server/env';
@@ -101,8 +101,43 @@ export function resolveLocalPath(key: string): string {
   return full;
 }
 
+export class StorageObjectAlreadyExistsError extends Error {
+  constructor(message = 'Object already exists') {
+    super(message);
+    this.name = 'StorageObjectAlreadyExistsError';
+  }
+}
+
 function isNotFound(err: unknown): boolean {
   return typeof err === 'object' && err !== null && (err as NodeJS.ErrnoException).code === 'ENOENT';
+}
+
+function isAlreadyExists(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as NodeJS.ErrnoException).code === 'EEXIST';
+}
+
+/**
+ * Atomically writes a local object ONLY if `key` does not already exist.
+ * Writes bytes to a unique temp file, then hard-links into place via `link(tmp, full)`
+ * and always unlinks `tmp`. Eliminates TOCTOU overwrite races on single-use PUT tokens.
+ */
+export async function putLocalObjectBufferExclusive(key: string, buffer: Buffer): Promise<void> {
+  const full = resolveLocalPath(key);
+  await mkdir(path.dirname(full), { recursive: true });
+  const tmp = `${full}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(tmp, buffer, { mode: 0o600 });
+    try {
+      await link(tmp, full);
+    } catch (err) {
+      if (isAlreadyExists(err)) {
+        throw new StorageObjectAlreadyExistsError();
+      }
+      throw err;
+    }
+  } finally {
+    await unlink(tmp).catch(() => undefined);
+  }
 }
 
 export async function statLocalObject(key: string): Promise<{ size: number; mtime: Date } | null> {

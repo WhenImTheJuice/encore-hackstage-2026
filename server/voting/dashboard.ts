@@ -5,6 +5,7 @@
 import { z } from 'zod';
 import { query } from '@/server/db/client';
 import type { AnalysisRow } from '@/server/db/queries';
+import { mediaUrl } from '@/server/encore/common';
 import { scoreTrack } from '@/server/analysis/scoring';
 import { getEnv } from '@/server/env';
 import {
@@ -12,6 +13,7 @@ import {
   DataOriginSchema,
   GenreSchema,
   LanguageSchema,
+  ModerationStatusSchema,
   MoodSchema,
   SourceKindSchema,
   VocalTypeSchema,
@@ -40,6 +42,7 @@ export const DashboardFiltersSchema = z.object({
   sourceKind: z.union([z.literal('all'), SourceKindSchema]).default('all'),
   dataOrigin: z.union([z.literal('all'), DataOriginSchema]).default('all'),
   mode: z.enum(['unsorted', 'triaged']).default('unsorted'),
+  moderation: z.union([z.literal('all'), ModerationStatusSchema]).optional(),
   criteria: z
     .object({
       genres: z.array(GenreSchema).max(14).default([]),
@@ -62,7 +65,7 @@ function csvParam(value: string | null): string[] | undefined {
 /** Maps GET query-string params to the same shape as the POST body (then validate with the schema). */
 export function dashboardFiltersFromSearchParams(sp: URLSearchParams): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  const simple = ['sourceKind', 'dataOrigin', 'mode'] as const;
+  const simple = ['sourceKind', 'dataOrigin', 'mode', 'moderation'] as const;
   for (const key of simple) {
     const v = sp.get(key);
     if (v !== null && v !== '') out[key] = v;
@@ -159,6 +162,7 @@ type TrackListRow = {
   hook_start_s: number;
   hook_end_s: number;
   storage_key: string;
+  cover_key: string | null;
   sha256: string | null;
   created_at: Date;
 };
@@ -196,16 +200,22 @@ export async function listDashboardTracks(
   filters: DashboardFilters,
   opts: { signUrls: boolean; limit?: number } = { signUrls: true },
 ): Promise<DashboardListing> {
+  const moderationFilter = filters.moderation ?? 'all';
+  const includePendingOptOut =
+    moderationFilter === 'pending' || (filters.mode === 'unsorted' && filters.moderation === undefined);
+
   const tracksRes = await query<TrackListRow>(
     `SELECT t.id, t.title, a.stage_name, t.source_kind, t.status, t.moderation, t.is_seed,
-            t.duration_s, t.hook_start_s, t.hook_end_s, t.storage_key, t.sha256, t.created_at
+            t.duration_s, t.hook_start_s, t.hook_end_s, t.storage_key, t.cover_key, t.sha256, t.created_at
        FROM tracks t
        JOIN artists a ON a.id = t.artist_id
       WHERE t.status = 'ready'
         AND ($1::text = 'all' OR t.source_kind = $1::text)
+        AND ($2::text = 'all' OR t.moderation = $2::text)
+        AND (a.visible_to_ar = true OR ($3::boolean AND t.moderation = 'pending'))
       ORDER BY t.created_at DESC
-      LIMIT $2`,
-    [filters.sourceKind, MAX_ROWS],
+      LIMIT $4`,
+    [filters.sourceKind, moderationFilter, includePendingOptOut, MAX_ROWS],
   );
   const trackRows = tracksRes.rows;
   if (trackRows.length === 0) return { tracks: [], total: 0 };
@@ -243,7 +253,7 @@ export async function listDashboardTracks(
 
   const criteria = resolveCriteria(filters);
   const triaged = filters.mode === 'triaged';
-  const items: DashboardTrackItem[] = [];
+  const candidates: Array<{ item: DashboardTrackItem; storageKey: string; coverKey: string | null }> = [];
 
   for (const row of trackRows) {
     const analysisRow = row.sha256 ? analysisBySha.get(row.sha256) ?? null : null;
@@ -269,47 +279,69 @@ export async function listDashboardTracks(
       scope.reduce((n, o) => n + counts[o].votes, 0),
     );
 
-    items.push({
-      trackId: row.id,
-      title: row.title,
-      artistName: row.stage_name,
-      sourceKind: row.source_kind,
-      status: row.status,
-      moderation: row.moderation,
-      isSeed: row.is_seed,
-      durationS: row.duration_s,
-      hookStartS: Number(row.hook_start_s),
-      hookEndS: Number(row.hook_end_s),
-      audioUrl: opts.signUrls ? await signAudioUrl(row.storage_key) : null,
-      analysis: analysisRow ? analysisRowToView(analysisRow) : null,
-      triage: triaged && analysisRow ? scoreTrack(analysisRow, criteria) : null,
-      audience: {
-        totalListens,
-        qualifiedListens,
-        votes,
-        wilsonScore: wilsonLowerBound(votes, qualifiedListens),
-        medianRetentionS: medianRetentionSeconds(samples),
-        ticketListens: counts.ticket.qualified,
-        ticketVotes: counts.ticket.votes,
-        liveRoomListens: counts.live_room.qualified,
-        liveRoomVotes: counts.live_room.votes,
-        seedListens: counts.seed.qualified,
-        seedVotes: counts.seed.votes,
+    candidates.push({
+      storageKey: row.storage_key,
+      coverKey: row.cover_key,
+      item: {
+        trackId: row.id,
+        title: row.title,
+        artistName: row.stage_name,
+        sourceKind: row.source_kind,
+        status: row.status,
+        moderation: row.moderation,
+        isSeed: row.is_seed,
+        durationS: row.duration_s,
+        hookStartS: Number(row.hook_start_s),
+        hookEndS: Number(row.hook_end_s),
+        audioUrl: null,
+        coverUrl: null,
+        analysis: analysisRow ? analysisRowToView(analysisRow) : null,
+        triage: triaged && analysisRow ? scoreTrack(analysisRow, criteria) : null,
+        audience: {
+          totalListens,
+          qualifiedListens,
+          votes,
+          wilsonScore: wilsonLowerBound(votes, qualifiedListens),
+          medianRetentionS: medianRetentionSeconds(samples),
+          ticketListens: counts.ticket.qualified,
+          ticketVotes: counts.ticket.votes,
+          liveRoomListens: counts.live_room.qualified,
+          liveRoomVotes: counts.live_room.votes,
+          seedListens: counts.seed.qualified,
+          seedVotes: counts.seed.votes,
+        },
+        createdAt: row.created_at.toISOString(),
       },
-      createdAt: row.created_at.toISOString(),
     });
   }
 
   if (triaged) {
-    items.sort(
+    candidates.sort(
       (a, b) =>
-        (b.triage?.score ?? -1) - (a.triage?.score ?? -1) ||
-        b.audience.wilsonScore - a.audience.wilsonScore ||
-        b.createdAt.localeCompare(a.createdAt),
+        (b.item.triage?.score ?? -1) - (a.item.triage?.score ?? -1) ||
+        b.item.audience.wilsonScore - a.item.audience.wilsonScore ||
+        b.item.createdAt.localeCompare(a.item.createdAt),
     );
   }
 
-  return { tracks: items.slice(0, opts.limit ?? filters.limit), total: items.length };
+  const total = candidates.length;
+  const sliced = candidates.slice(0, opts.limit ?? filters.limit);
+
+  if (!opts.signUrls) {
+    return { tracks: sliced.map(({ item }) => item), total };
+  }
+
+  const tracks = await Promise.all(
+    sliced.map(async ({ item, storageKey, coverKey }) => {
+      const [audioUrl, coverUrl] = await Promise.all([
+        signAudioUrl(storageKey),
+        coverKey ? mediaUrl(coverKey) : Promise.resolve(null),
+      ]);
+      return { ...item, audioUrl, coverUrl };
+    }),
+  );
+
+  return { tracks, total };
 }
 
 export function dashboardRuntimeInfo(): { aiProviderMode: 'gemini' | 'mock'; storageDriver: 's3' | 'local'; minListens: number } {

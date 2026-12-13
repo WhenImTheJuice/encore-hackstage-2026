@@ -12,6 +12,8 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(req: Request): Promise<Response> {
   return handle('library', async () => {
+    const limited = enforceRateLimit(req, 'library:get', 180, 60_000);
+    if (limited) return limited;
     const voter = await getOrCreateVoter(req);
     await ensureFavorites(voter.voterId);
     const p = await query<{ id: string; name: string; is_favorites: boolean; created_at: Date }>(

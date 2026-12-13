@@ -51,6 +51,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 /** Remove by item id, or by trackId / linkId (the heart toggle). */
 export async function DELETE(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
   return handle('library:remove', async () => {
+    const limited = enforceRateLimit(req, 'library:remove', 120, 60_000);
+    if (limited) return limited;
     const voterId = await currentVoterId(req);
     if (!voterId) throw new HttpError(404, 'Playlistul nu există.');
     const { id } = await ctx.params;
