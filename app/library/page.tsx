@@ -1,14 +1,18 @@
 "use client";
-// Library: Favorites (every liked song lands here as the full song) + the fan's own playlists.
-import { AlertCircle, Heart, ListMusic, Play, Plus } from "lucide-react";
+// Library: Favorites (every liked song lands here as the full song), mobile Line-up shortcut,
+// followed artists rail, and the fan's own playlists.
+import { AlertCircle, ChevronRight, Heart, ListMusic, Play, Plus } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { Cover } from "@/components/Cover";
+import { Tri } from "@/components/Icons";
 import { Mosaic, useLibrary } from "@/components/Library";
 import { PageHead } from "@/components/Shell";
 import { Empty, Sheet, toast } from "@/components/ui";
-import { enc, libChanged } from "@/lib/encore";
+import { enc, FOLLOW_EVENT, libChanged, type SearchArtist } from "@/lib/encore";
 import { playList } from "@/lib/music";
 import { useAppState, useCopy } from "@/lib/store";
+import { hashString } from "@/lib/util";
 
 const T = {
   ro: {
@@ -17,6 +21,10 @@ const T = {
     favSub: "Tot ce ți-a plăcut în Ascultă, piesa întreagă.",
     songs: (n: number) => (n === 1 ? "1 piesă" : `${n} piese`),
     play: "Redă",
+    lineupTitle: "Line-up-ul tău",
+    lineupSub: "Artiștii tăi și concertele lor pe un singur afiș.",
+    following: "Artiști urmăriți",
+    seeProfile: "Vezi tot",
     lists: "Playlisturi",
     new: "Playlist nou",
     name: "Nume",
@@ -31,6 +39,10 @@ const T = {
     favSub: "Everything you liked in Listen, the whole song.",
     songs: (n: number) => (n === 1 ? "1 song" : `${n} songs`),
     play: "Play",
+    lineupTitle: "Your lineup",
+    lineupSub: "Your artists and upcoming shows on one poster.",
+    following: "Followed artists",
+    seeProfile: "See all",
     lists: "Playlists",
     new: "New playlist",
     name: "Name",
@@ -48,6 +60,22 @@ export default function LibraryPage() {
   const lib = useLibrary();
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState("");
+  const [following, setFollowing] = useState<SearchArtist[]>([]);
+
+  const loadFollowing = useCallback(() => {
+    enc
+      .fanProfile()
+      .then((prof) => setFollowing(Array.isArray(prof?.following) ? prof.following : []))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    loadFollowing();
+    const onFollow = () => loadFollowing();
+    window.addEventListener(FOLLOW_EVENT, onFollow);
+    return () => window.removeEventListener(FOLLOW_EVENT, onFollow);
+  }, [loadFollowing]);
+
   const fav = lib.data?.playlists.find((p) => p.isFavorites);
   const lists = lib.data?.playlists.filter((p) => !p.isFavorites) ?? [];
 
@@ -76,6 +104,43 @@ export default function LibraryPage() {
         </Empty>
       ) : (
         <>
+          {/* Mobile-accessible 1-tap Line-up shortcut card */}
+          <Link
+            href="/shortlist"
+            className="card"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 14,
+              padding: "12px 16px",
+              marginBottom: 16,
+              background:
+                "radial-gradient(90% 100% at 0% 50%, rgba(116, 249, 77, 0.14), transparent 65%), rgba(255, 255, 255, 0.04)",
+            }}
+          >
+            <span
+              style={{
+                width: 40,
+                height: 40,
+                borderRadius: 12,
+                flex: "none",
+                display: "grid",
+                placeItems: "center",
+                background: "var(--green-soft)",
+                color: "var(--green)",
+              }}
+            >
+              <Tri color="var(--green)" size={18} />
+            </span>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div className="headline" style={{ fontSize: 15 }}>
+                {t.lineupTitle}
+              </div>
+              <div className="footnote ellipsis">{t.lineupSub}</div>
+            </div>
+            <ChevronRight size={18} color="var(--label-3)" style={{ flex: "none" }} />
+          </Link>
+
           <div className="fav-hero">
             <Link
               href="/library/favorites"
@@ -104,6 +169,53 @@ export default function LibraryPage() {
               </button>
             )}
           </div>
+
+          {/* Followed Artists compact horizontal rail (shown when count > 0) */}
+          {following.length > 0 && (
+            <section style={{ marginTop: 30 }}>
+              <div className="section-head" style={{ marginBottom: 12 }}>
+                <h2 className="title-2">{t.following}</h2>
+                <Link href="/profile" className="subhead link">
+                  {t.seeProfile}
+                </Link>
+              </div>
+              <div
+                style={{
+                  display: "flex",
+                  gap: 12,
+                  overflowX: "auto",
+                  paddingBottom: 6,
+                }}
+              >
+                {following.map((a) => (
+                  <Link
+                    key={a.id}
+                    href={`/a/${a.id}`}
+                    className="card"
+                    style={{
+                      flex: "0 0 132px",
+                      padding: 12,
+                      display: "flex",
+                      flexDirection: "column",
+                      alignItems: "center",
+                      textAlign: "center",
+                      gap: 8,
+                    }}
+                  >
+                    <Cover seed={hashString(a.id)} src={a.avatarUrl} size={60} radius={999} />
+                    <div style={{ width: "100%", minWidth: 0 }}>
+                      <div className="headline ellipsis" style={{ fontSize: 14 }}>
+                        {a.name}
+                      </div>
+                      <div className="footnote ellipsis" style={{ marginTop: 2 }}>
+                        {t.songs(a.songCount)}
+                      </div>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            </section>
+          )}
 
           <div className="section-head" style={{ marginTop: 34 }}>
             <h2 className="title-2">{t.lists}</h2>

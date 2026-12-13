@@ -1,17 +1,18 @@
 "use client";
 // Public artist page (fans): banner, photo, songs (whole), platform releases, concerts, bio.
-import { AlertCircle, ExternalLink, Globe, Play, Shuffle, UserX } from "lucide-react";
+import { AlertCircle, Copy, ExternalLink, Globe, ListPlus, MoreHorizontal, Play, Shuffle, UserX } from "lucide-react";
 import { useParams } from "next/navigation";
 import { useEffect } from "react";
 import { Cover } from "@/components/Cover";
+import { FollowButton } from "@/components/FollowButton";
 import { PlatformGlyph } from "@/components/Platform";
 import { BackBar } from "@/components/Shell";
 import { ShowRow } from "@/components/Shows";
 import { SongRow } from "@/components/SongRow";
-import { Empty } from "@/components/ui";
-import { enc, LIB_EVENT, PLATFORM_NAME, type Platform } from "@/lib/encore";
+import { Empty, Menu, toast } from "@/components/ui";
+import { enc, FOLLOW_EVENT, LIB_EVENT, PLATFORM_NAME, type Platform } from "@/lib/encore";
 import { count } from "@/lib/labels";
-import { openEmbed, playList } from "@/lib/music";
+import { addToQueue, openEmbed, playList } from "@/lib/music";
 import { useAppState, useCopy } from "@/lib/store";
 import { useApi } from "@/lib/useApi";
 import { hashString } from "@/lib/util";
@@ -59,6 +60,9 @@ const T = {
     likes: (n: number) => count(n, "votes", "ro"),
     missing: "Artistul nu există.",
     noSongs: "Nicio piesă publică încă.",
+    addAllQueue: "Adaugă toate în coadă",
+    addedAll: (n: number) => (n === 1 ? "1 piesă adăugată în coadă" : `${n} piese adăugate în coadă`),
+    copyLink: "Copiază link",
   },
   en: {
     back: "Back",
@@ -72,6 +76,9 @@ const T = {
     likes: (n: number) => count(n, "votes", "en"),
     missing: "This artist does not exist.",
     noSongs: "No public songs yet.",
+    addAllQueue: "Add all to queue",
+    addedAll: (n: number) => (n === 1 ? "1 song added to queue" : `${n} songs added to queue`),
+    copyLink: "Copy link",
   },
 };
 
@@ -84,7 +91,11 @@ export default function ArtistPage() {
   useEffect(() => {
     const on = () => void a.reload();
     window.addEventListener(LIB_EVENT, on);
-    return () => window.removeEventListener(LIB_EVENT, on);
+    window.addEventListener(FOLLOW_EVENT, on);
+    return () => {
+      window.removeEventListener(LIB_EVENT, on);
+      window.removeEventListener(FOLLOW_EVENT, on);
+    };
   }, [a.reload]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (a.error) {
@@ -137,15 +148,79 @@ export default function ArtistPage() {
               </p>
             )}
           </div>
-          {all.length > 0 && (
+          {d && (
             <div className="ap-actions">
-              <button type="button" className="btn btn-primary" onClick={() => playList(all, 0)}>
-                <Play size={16} fill="currentColor" strokeWidth={0} />
-                {t.play}
-              </button>
-              <button type="button" className="icon-btn glass glass-thick" style={{ width: 44, height: 44 }} onClick={() => playList(all, 0, true)} aria-label={t.shuffle}>
-                <Shuffle size={18} strokeWidth={2.4} />
-              </button>
+              {all.length > 0 && (
+                <>
+                  <button type="button" className="btn btn-primary" onClick={() => playList(all, 0)}>
+                    <Play size={16} fill="currentColor" strokeWidth={0} />
+                    {t.play}
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn glass glass-thick"
+                    style={{ width: 44, height: 44 }}
+                    onClick={() => playList(all, 0, true)}
+                    aria-label={t.shuffle}
+                  >
+                    <Shuffle size={18} strokeWidth={2.4} />
+                  </button>
+                </>
+              )}
+              <FollowButton
+                artistId={d.artist.id}
+                initialFollowing={Boolean(d.isFollowing)}
+                initialCount={followers}
+              />
+              <Menu
+                trigger={(open, isOpen) => (
+                  <button
+                    type="button"
+                    className="icon-btn glass glass-thick"
+                    style={{ width: 44, height: 44 }}
+                    onClick={open}
+                    aria-expanded={isOpen}
+                    aria-label={copy.common.more}
+                  >
+                    <MoreHorizontal size={18} strokeWidth={2.4} />
+                  </button>
+                )}
+              >
+                {(close) => (
+                  <>
+                    {all.length > 0 && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          close();
+                          for (const item of all) addToQueue(item);
+                          if (all.length > 1) toast(t.addedAll(all.length));
+                        }}
+                      >
+                        <ListPlus size={16} strokeWidth={2.2} />
+                        {t.addAllQueue}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={async () => {
+                        close();
+                        try {
+                          await navigator.clipboard.writeText(`${window.location.origin}/a/${id}`);
+                          toast(copy.common.copied);
+                        } catch {
+                          toast(copy.common.error, "err");
+                        }
+                      }}
+                    >
+                      <Copy size={16} strokeWidth={2.2} />
+                      {t.copyLink}
+                    </button>
+                  </>
+                )}
+              </Menu>
             </div>
           )}
         </div>

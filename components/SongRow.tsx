@@ -1,11 +1,13 @@
 "use client";
-// One song in a list (library, playlist, artist page): play whole song or the artist's platform player,
-// heart = in Favorites, "+" = any playlist, "…" = remove from this playlist.
-import { Heart, MoreHorizontal, Trash2 } from "lucide-react";
+// One song in a list (library, playlist, artist page, search, profile history):
+// play whole song or the artist's platform player, heart = in Favorites, "+" = any playlist,
+// "…" = Play next, Add to queue, Go to artist, and (in playlists) Remove from playlist.
+import { Heart, ListPlus, ListStart, MoreHorizontal, Trash2, UserRound } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { enc, libChanged, PLATFORM_NAME, type LibItem, type LinkItem, type SongItem } from "@/lib/encore";
-import { isPlayingSong, playList, useEmbed, type Playable } from "@/lib/music";
+import { addToQueue, isPlayingSong, playList, playNextInQueue, useEmbed, type Playable } from "@/lib/music";
 import { engine, usePlayer } from "@/lib/player";
 import { useAppState, useCopy } from "@/lib/store";
 import { hashString, mmss } from "@/lib/util";
@@ -16,8 +18,30 @@ import { PlatformGlyph } from "./Platform";
 import { Menu, toast } from "./ui";
 
 const T = {
-  ro: { fav: "Favorite", unfav: "Scoasă din Favorite", saved: "Salvată în Favorite", remove: "Scoate din playlist", removed: "Scoasă din playlist", on: "pe", err: "Nu a mers." },
-  en: { fav: "Favorites", unfav: "Removed from Favorites", saved: "Saved to Favorites", remove: "Remove from playlist", removed: "Removed from playlist", on: "on", err: "That didn't work." },
+  ro: {
+    fav: "Favorite",
+    unfav: "Scoasă din Favorite",
+    saved: "Salvată în Favorite",
+    playNext: "Urmează imediat",
+    addQueue: "Adaugă în coadă",
+    goArtist: "Mergi la artist",
+    remove: "Scoate din playlist",
+    removed: "Scoasă din playlist",
+    on: "pe",
+    err: "Nu a mers.",
+  },
+  en: {
+    fav: "Favorites",
+    unfav: "Removed from Favorites",
+    saved: "Saved to Favorites",
+    playNext: "Play next",
+    addQueue: "Add to queue",
+    goArtist: "Go to artist",
+    remove: "Remove from playlist",
+    removed: "Removed from playlist",
+    on: "on",
+    err: "That didn't work.",
+  },
 };
 
 export function SongRow({
@@ -37,6 +61,7 @@ export function SongRow({
   index?: number;
 }) {
   const it = list[i]!;
+  const router = useRouter();
   const { lang } = useAppState();
   const copy = useCopy();
   const t = T[lang];
@@ -100,33 +125,76 @@ export function SongRow({
         <Heart strokeWidth={2.2} fill={fav ? "currentColor" : "none"} />
       </button>
       <AddToPlaylist item={ref} />
-      {playlistId && (
-        <Menu
-          trigger={(open, isOpen) => (
-            <button className="icon-btn song-more" onClick={open} aria-expanded={isOpen} aria-label={copy.common.more}>
-              <MoreHorizontal strokeWidth={2.2} />
-            </button>
-          )}
-        >
-          {(close) => (
+      <Menu
+        trigger={(open, isOpen) => (
+          <button
+            className="icon-btn song-more"
+            onClick={(e) => {
+              e.stopPropagation();
+              open();
+            }}
+            aria-expanded={isOpen}
+            aria-label={copy.common.more}
+          >
+            <MoreHorizontal strokeWidth={2.2} />
+          </button>
+        )}
+      >
+        {(close) => (
+          <div onClick={(e) => e.stopPropagation()}>
             <button
-              onClick={async () => {
+              onClick={() => {
                 close();
-                try {
-                  await enc.remove(playlistId, { item: (it as LibItem).itemId });
-                  toast(t.removed);
-                  libChanged();
-                } catch {
-                  toast(t.err, "err");
-                }
+                playNextInQueue(it);
               }}
             >
-              <Trash2 strokeWidth={2.2} />
-              {t.remove}
+              <ListStart strokeWidth={2.2} />
+              {t.playNext}
             </button>
-          )}
-        </Menu>
-      )}
+            <button
+              onClick={() => {
+                close();
+                addToQueue(it);
+              }}
+            >
+              <ListPlus strokeWidth={2.2} />
+              {t.addQueue}
+            </button>
+            {it.artistId && (
+              <button
+                onClick={() => {
+                  close();
+                  router.push(`/a/${it.artistId}`);
+                }}
+              >
+                <UserRound strokeWidth={2.2} />
+                {t.goArtist}
+              </button>
+            )}
+            {playlistId && (
+              <>
+                <hr />
+                <button
+                  className="danger"
+                  onClick={async () => {
+                    close();
+                    try {
+                      await enc.remove(playlistId, { item: (it as LibItem).itemId });
+                      toast(t.removed);
+                      libChanged();
+                    } catch {
+                      toast(t.err, "err");
+                    }
+                  }}
+                >
+                  <Trash2 strokeWidth={2.2} />
+                  {t.remove}
+                </button>
+              </>
+            )}
+          </div>
+        )}
+      </Menu>
     </div>
   );
 }

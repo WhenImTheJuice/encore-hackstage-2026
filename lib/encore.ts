@@ -148,6 +148,45 @@ export interface TrackPatch {
 }
 export type Ref = { trackId: string } | { linkId: string };
 
+export type AvatarColor = "pink" | "green" | "gold" | "cyan" | "violet" | "white";
+export interface SearchArtist {
+  id: string;
+  name: string;
+  avatarUrl: string | null;
+  songCount: number;
+  followerCount: number;
+  nextShow: Show | null;
+}
+export interface SearchResponse {
+  artists: SearchArtist[];
+  tracks: SongItem[];
+  links: LinkItem[];
+  saved: string[];
+  following: string[];
+}
+export type FanBadgeId = "first_wave" | "taste_formed" | "live_stage" | "early_scout" | "curator" | "supporter";
+export interface FanProfileResponse {
+  voterId: string;
+  shortId: string;
+  kind: "live_room" | "ticket" | "seed";
+  profile: {
+    displayName: string | null;
+    avatarColor: AvatarColor;
+    favoriteGenres: Genre[];
+  };
+  stats: {
+    discovered: number;
+    votes: number;
+    favorites: number;
+    breakWinsPredicted: number;
+    playlistsCount: number;
+    followingCount: number;
+  };
+  badges: { id: FanBadgeId; unlocked: boolean }[];
+  following: SearchArtist[];
+  recentPlays: (SongItem | LinkItem)[];
+}
+
 const asArtist = <T,>(fn: () => Promise<T>) => ensureRole("artist").catch(() => undefined).then(fn);
 const asFan = <T,>(fn: () => Promise<T>) => ensureVoter().catch(() => undefined).then(fn);
 
@@ -239,8 +278,30 @@ export const enc = {
   remove: (playlist: string, by: { item: string } | Ref) =>
     asFan(() => req<{ ok: true }>("DELETE", `/api/library/playlists/${playlist}/items?${new URLSearchParams(by as Record<string, string>)}`)),
   lineup: () => asFan(() => req<{ artists: { id: string; name: string; avatarUrl: string | null; songs: number; shows: number }[]; shows: Show[] }>("GET", "/api/lineup")),
+  search: (params: { q?: string; genre?: string; mood?: string; type?: "all" | "tracks" | "artists" } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.q) qs.set("q", params.q);
+    if (params.genre) qs.set("genre", params.genre);
+    if (params.mood) qs.set("mood", params.mood);
+    if (params.type) qs.set("type", params.type);
+    const query = qs.toString();
+    return req<SearchResponse>("GET", query ? `/api/search?${query}` : "/api/search");
+  },
+  fanProfile: () => asFan(() => req<FanProfileResponse>("GET", "/api/fan/profile")),
+  updateFanProfile: (body: { displayName?: string | null; avatarColor?: AvatarColor; favoriteGenres?: string[] }) =>
+    asFan(() => req<{ profile: FanProfileResponse["profile"] }>("PATCH", "/api/fan/profile", body)),
+  recordPlay: (ref: { trackId: string } | { linkId: string }) =>
+    asFan(() => req<{ ok: true }>("POST", "/api/fan/history", ref)),
+  followArtist: (artistId: string) =>
+    asFan(() => req<{ following: boolean; followerCount: number }>("POST", `/api/artists/${encodeURIComponent(artistId)}/follow`)),
+  unfollowArtist: (artistId: string) =>
+    asFan(() => req<{ following: boolean; followerCount: number }>("DELETE", `/api/artists/${encodeURIComponent(artistId)}/follow`)),
 };
 
 /** Fires when any library change happens (hearts, playlists) so every view refreshes. */
 export const LIB_EVENT = "encore:library";
 export const libChanged = () => window.dispatchEvent(new Event(LIB_EVENT));
+
+/** Fires when follow state changes so Profile, Library, Line-up, Search, and Artist pages refresh. */
+export const FOLLOW_EVENT = "encore:follows";
+export const followChanged = () => window.dispatchEvent(new Event(FOLLOW_EVENT));

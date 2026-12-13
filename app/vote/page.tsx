@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { HeartGlyph, NextGlyph, PauseGlyph, PlayGlyph } from "@/components/Icons";
 import { RoleButton } from "@/components/Shell";
 import { AddToPlaylist } from "@/components/AddToPlaylist";
+import { FollowButton } from "@/components/FollowButton";
 import { GenrePicker } from "@/components/GenrePicker";
 import { SphereViz } from "@/components/SphereViz";
 import { AiPill, Sheet, toast } from "@/components/ui";
@@ -380,6 +381,7 @@ export default function VotePage() {
                         <Heart strokeWidth={2.6} fill="currentColor" />
                         {t.fan.savedFav}
                       </span>
+                      {reveal.artistId && <FollowButton artistId={reveal.artistId} compact />}
                       <AddToPlaylist item={{ trackId: reveal.trackId }} align="left" up />
                     </div>
                   </div>
