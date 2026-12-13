@@ -14,6 +14,13 @@ import {
   UGC_HEIGHT,
   UGC_WIDTH,
 } from './render.js';
+import {
+  AUDIO_EDIT_TEMP_PREFIX,
+  AudioEditValidationError,
+  checkMp3LameAvailable,
+  probeAudioDurationS,
+  renderAudioEdit,
+} from './audio-edit.js';
 
 export const WORKER_SIGNATURE_HEADER = 'x-hackstage-signature';
 export const WORKER_TIMESTAMP_HEADER = 'x-hackstage-timestamp';
@@ -44,6 +51,28 @@ export const UgcWorkerRenderResponseSchema = z.object({
   sizeBytes: z.number().int().positive(),
   width: z.literal(UGC_WIDTH),
   height: z.literal(UGC_HEIGHT),
+});
+
+export const WorkerAudioEditRequestSchema = z
+  .object({
+    sourceUrl: z.string().min(1).max(2048),
+    replacementUrl: z.string().min(1).max(2048).optional(),
+    op: z.enum(['cut', 'replace_range', 'replace_all']),
+    startS: z.number().min(0).optional(),
+    endS: z.number().positive().optional(),
+    durationS: z.number().positive().max(600).optional(),
+    fadeS: z.number().min(0).max(0.5).default(0.12),
+    resultPutUrl: z.string().min(1).max(2048).optional(),
+  })
+  .strict();
+
+export const WorkerAudioEditResponseSchema = z.object({
+  ok: z.literal(true),
+  durationS: z.number().positive(),
+  sizeBytes: z.number().int().positive(),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  renderMs: z.number().int().nonnegative(),
+  mp3Base64: z.string().min(1).optional(),
 });
 
 export function computeWorkerSignature(
@@ -170,6 +199,7 @@ async function readResponseBodyCapped(response: Response, maxBytes: number): Pro
 async function resolveAudioSource(
   audioUrl: string,
   tmpDir: string,
+  fileStem = 'source',
 ): Promise<string> {
   if (audioUrl.includes('\0')) {
     throw new Error('audioUrl contains invalid null byte');
@@ -232,7 +262,7 @@ async function resolveAudioSource(
     const safeExt = ['.mp3', '.wav', '.flac', '.m4a', '.ogg'].includes(extFromPath)
       ? extFromPath
       : '.audio';
-    const targetPath = path.join(tmpDir, `source${safeExt}`);
+    const targetPath = path.join(tmpDir, `${fileStem}${safeExt}`);
     await writeFile(targetPath, audioBuffer);
     return targetPath;
   }
@@ -269,6 +299,37 @@ async function resolveAudioSource(
   return resolvedCandidate;
 }
 
+function assertSafeResultPutUrl(rawUrl: string): URL {
+  if (rawUrl.includes('\0')) {
+    throw new Error('resultPutUrl contains invalid null byte');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error('resultPutUrl is not a valid HTTP(S) URL');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Only http and https resultPutUrl protocols are allowed');
+  }
+  const hostname = parsed.hostname.toLowerCase();
+  if (isBlockedMetadataHost(hostname)) {
+    throw new Error('Blocked resultPutUrl host');
+  }
+  const allowedHosts = getAllowedAudioHosts();
+  if (!allowedHosts.has(hostname)) {
+    throw new Error(`resultPutUrl host "${hostname}" is not in the allowed list`);
+  }
+  if (
+    INTERNAL_APP_HOSTS.has(hostname) &&
+    process.env.UGC_ALLOW_ANY_LOCAL_PATH !== 'true' &&
+    !parsed.pathname.startsWith('/api/storage/local-put')
+  ) {
+    throw new Error('Internal resultPutUrl must target /api/storage/local-put');
+  }
+  return parsed;
+}
+
 declare module 'fastify' {
   interface FastifyRequest {
     rawBody?: string;
@@ -301,12 +362,15 @@ export function buildServer(options?: { secret?: string; logger?: boolean }): Fa
     },
   );
 
-  const healthPayload = () => ({
+  const healthPayload = async () => ({
     ok: true as const,
     service: 'ugc-ffmpeg',
     ffmpegBin: resolveFfmpegBin(),
     ffprobeBin: resolveFfprobeBin(),
     fontPath: resolveFontPath(),
+    encoders: {
+      mp3lame: await checkMp3LameAvailable(),
+    },
     uptimeSec: Math.round(process.uptime()),
   });
 
@@ -404,6 +468,156 @@ export function buildServer(options?: { secret?: string; logger?: boolean }): Fa
         error: {
           code: 'upstream_failed',
           message: err instanceof Error ? err.message : 'FFmpeg render failed',
+        },
+      });
+    } finally {
+      request.raw.off('close', onRequestClose);
+      request.raw.off('aborted', onRequestClose);
+      await rm(downloadTmpDir, { recursive: true, force: true });
+    }
+  });
+
+  app.post('/audio-edit', async (request, reply) => {
+    const secret = options?.secret ?? process.env.UGC_WORKER_SECRET ?? '';
+    const timestampHeader = request.headers[WORKER_TIMESTAMP_HEADER];
+    const signatureHeader = request.headers[WORKER_SIGNATURE_HEADER];
+
+    const verification = verifyWorkerSignature({
+      secret,
+      timestampHeader: Array.isArray(timestampHeader) ? timestampHeader[0] : timestampHeader,
+      signatureHeader: Array.isArray(signatureHeader) ? signatureHeader[0] : signatureHeader,
+      rawBody: request.rawBody ?? '',
+    });
+
+    if (!verification.valid) {
+      const statusCode =
+        verification.reason === 'worker_secret_not_configured' ? 503 : 401;
+      return reply.status(statusCode).send({
+        error: {
+          code: statusCode === 503 ? 'internal_error' : 'unauthorized',
+          message:
+            statusCode === 503
+              ? 'UGC worker secret is not configured'
+              : 'Invalid or expired HMAC signature',
+          details: { reason: verification.reason },
+        },
+      });
+    }
+
+    const parsed = WorkerAudioEditRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.status(400).send({
+        error: {
+          code: 'validation_failed',
+          message: 'Invalid audio-edit request payload',
+          details: { issues: parsed.error.flatten() },
+        },
+      });
+    }
+
+    const payload = parsed.data;
+    let safePutUrl: URL | null = null;
+    if (payload.resultPutUrl) {
+      try {
+        safePutUrl = assertSafeResultPutUrl(payload.resultPutUrl);
+      } catch (err) {
+        return reply.status(400).send({
+          error: {
+            code: 'bad_request',
+            message: err instanceof Error ? err.message : 'Invalid resultPutUrl',
+          },
+        });
+      }
+    }
+
+    const downloadTmpDir = await mkdtemp(path.join(os.tmpdir(), `${AUDIO_EDIT_TEMP_PREFIX}dl-`));
+    const editAbort = new AbortController();
+    const onRequestClose = () => {
+      if (!reply.raw.writableEnded) {
+        editAbort.abort(new Error('Client disconnected during audio edit'));
+      }
+    };
+    request.raw.once('close', onRequestClose);
+    request.raw.once('aborted', onRequestClose);
+
+    try {
+      let sourcePath: string;
+      let replacementPath: string | undefined;
+      try {
+        sourcePath = await resolveAudioSource(payload.sourceUrl, downloadTmpDir, 'source');
+        if (payload.replacementUrl) {
+          replacementPath = await resolveAudioSource(
+            payload.replacementUrl,
+            downloadTmpDir,
+            'replacement',
+          );
+        }
+      } catch (err) {
+        return reply.status(400).send({
+          error: {
+            code: 'bad_request',
+            message: err instanceof Error ? err.message : 'Unable to fetch audio source',
+          },
+        });
+      }
+
+      const sourceDurationS =
+        payload.durationS ??
+        (await probeAudioDurationS(sourcePath, resolveFfprobeBin(), editAbort.signal));
+
+      const rendered = await renderAudioEdit({
+        sourcePath,
+        replacementPath,
+        op: payload.op,
+        startS: payload.startS,
+        endS: payload.endS,
+        durationS: sourceDurationS,
+        fadeS: payload.fadeS,
+        signal: editAbort.signal,
+      });
+
+      if (safePutUrl) {
+        const putBody = new Uint8Array(
+          rendered.buffer.buffer,
+          rendered.buffer.byteOffset,
+          rendered.buffer.byteLength,
+        );
+        const putRes = await fetch(safePutUrl.toString(), {
+          method: 'PUT',
+          headers: { 'content-type': 'audio/mpeg' },
+          body: putBody,
+          redirect: 'error',
+          signal: AbortSignal.timeout(AUDIO_FETCH_TIMEOUT_MS),
+        });
+        if (!putRes.ok) {
+          throw new Error(`Uploading edited MP3 failed (HTTP ${putRes.status})`);
+        }
+      }
+
+      const responseBody = WorkerAudioEditResponseSchema.parse({
+        ok: true,
+        durationS: rendered.durationS,
+        sizeBytes: rendered.sizeBytes,
+        sha256: rendered.sha256,
+        renderMs: rendered.renderMs,
+        ...(safePutUrl ? {} : { mp3Base64: rendered.buffer.toString('base64') }),
+      });
+
+      return reply.status(200).send(responseBody);
+    } catch (err) {
+      if (err instanceof AudioEditValidationError) {
+        return reply.status(400).send({
+          error: {
+            code: 'validation_failed',
+            message: err.message,
+          },
+        });
+      }
+      request.log.error({ err }, 'Audio edit failed');
+      return reply.status(502).send({
+        error: {
+          code: 'upstream_failed',
+          message: err instanceof Error ? err.message : 'FFmpeg audio edit failed',
         },
       });
     } finally {

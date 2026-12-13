@@ -1,6 +1,6 @@
 "use client";
 // Public artist page (fans): banner, photo, songs (whole), platform releases, concerts, bio.
-import { AlertCircle, Play, Shuffle, UserX } from "lucide-react";
+import { AlertCircle, ExternalLink, Globe, Play, Shuffle, UserX } from "lucide-react";
 import { useParams } from "next/navigation";
 import { useEffect } from "react";
 import { Cover } from "@/components/Cover";
@@ -9,12 +9,42 @@ import { BackBar } from "@/components/Shell";
 import { ShowRow } from "@/components/Shows";
 import { SongRow } from "@/components/SongRow";
 import { Empty } from "@/components/ui";
-import { enc, LIB_EVENT, PLATFORM_NAME } from "@/lib/encore";
+import { enc, LIB_EVENT, PLATFORM_NAME, type Platform } from "@/lib/encore";
 import { count } from "@/lib/labels";
 import { openEmbed, playList } from "@/lib/music";
 import { useAppState, useCopy } from "@/lib/store";
 import { useApi } from "@/lib/useApi";
 import { hashString } from "@/lib/util";
+import { ARTIST_SOCIAL_KEYS, type ArtistSocialKey } from "@/shared/taxonomy";
+
+const SOCIAL_LABEL: Record<ArtistSocialKey, string> = {
+  instagram: "Instagram",
+  tiktok: "TikTok",
+  spotify: "Spotify",
+  apple_music: "Apple Music",
+  youtube: "YouTube",
+  soundcloud: "SoundCloud",
+  website: "Website",
+};
+
+const EMBED_PLATFORMS = new Set<string>(["youtube", "soundcloud", "spotify", "apple_music"]);
+
+function isSafeHttpsUrl(raw: string | undefined): raw is string {
+  if (!raw) return false;
+  try {
+    const u = new URL(raw);
+    return u.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function formatFollowers(n: number, lang: "ro" | "en"): string {
+  if (lang === "en") return `${new Intl.NumberFormat("en-US").format(n)} ${n === 1 ? "follower" : "followers"}`;
+  if (n === 1) return "1 urmăritor";
+  const de = n >= 20 && (n % 100 === 0 || n % 100 >= 20) ? "de " : "";
+  return `${new Intl.NumberFormat("ro-RO").format(n)} ${de}urmăritori`;
+}
 
 const T = {
   ro: {
@@ -78,6 +108,11 @@ export default function ArtistPage() {
   const seed = hashString(id);
   const all = [...(d?.tracks ?? []), ...(d?.links ?? [])];
   const showSongsSection = !d || d.tracks.length > 0 || d.links.length === 0;
+  const socialEntries = ARTIST_SOCIAL_KEYS.flatMap((key) => {
+    const url = d?.artist.socialLinks?.[key];
+    return isSafeHttpsUrl(url) ? [{ key, label: SOCIAL_LABEL[key], url }] : [];
+  });
+  const followers = d?.artist.followerCount ?? 0;
 
   return (
     <div className="page artist-page">
@@ -96,7 +131,11 @@ export default function ArtistPage() {
           <Cover seed={seed + 3} src={d?.artist.avatarUrl} size={112} radius={999} className="ap-avatar" />
           <div style={{ minWidth: 0 }}>
             <h1 className="ap-name ellipsis">{d?.artist.name ?? " "}</h1>
-            {d && <p className="subhead">{t.likes(d.artist.votes)}</p>}
+            {d && (
+              <p className="subhead">
+                {`${t.likes(d.artist.votes)} · ${formatFollowers(followers, lang)}`}
+              </p>
+            )}
           </div>
           {all.length > 0 && (
             <div className="ap-actions">
@@ -162,14 +201,36 @@ export default function ArtistPage() {
               ))}
             </div>
           )}
-          {d?.artist.bio ? (
+          {(d?.artist.bio || socialEntries.length > 0) && (
             <>
               <h2 className="title-2 sec-title" style={{ marginTop: 30 }}>
                 {t.about}
               </h2>
-              <p className="body ap-bio">{d.artist.bio}</p>
+              {d?.artist.bio ? <p className="body ap-bio">{d.artist.bio}</p> : null}
+              {socialEntries.length > 0 && (
+                <div className="social-links-row" style={d?.artist.bio ? { marginTop: 14 } : undefined}>
+                  {socialEntries.map((s) => (
+                    <a
+                      key={s.key}
+                      href={s.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="social-pill"
+                    >
+                      {EMBED_PLATFORMS.has(s.key) ? (
+                        <PlatformGlyph p={s.key as Platform} size={15} />
+                      ) : s.key === "website" ? (
+                        <Globe size={14} strokeWidth={2.2} />
+                      ) : (
+                        <ExternalLink size={14} strokeWidth={2.2} />
+                      )}
+                      <span>{s.label}</span>
+                    </a>
+                  ))}
+                </div>
+              )}
             </>
-          ) : null}
+          )}
         </aside>
       </div>
     </div>

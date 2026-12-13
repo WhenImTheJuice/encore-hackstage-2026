@@ -1,7 +1,33 @@
 "use client";
 // Encore additions: artist profile, live edits, platform links, concerts, fan library, Line-up.
 import { ApiError, ensureRole, ensureVoter, req } from "@/lib/api";
+import type {
+  ArtistAnalyticsResponse,
+  ArtistTrackPerformanceRow,
+  AudioEditHistoryResponse,
+  AudioEditItem,
+  AudioEditOp,
+  CreateAudioEditRequest,
+  CreateAudioEditResponse,
+  PublishAudioEditResponse,
+  ReplacementUploadInitRequest,
+  ReplacementUploadInitResponse,
+} from "@/shared/contracts";
 import type { Genre } from "@/shared/taxonomy";
+
+export type {
+  ArtistAnalyticsResponse,
+  ArtistTrackPerformanceRow,
+  AudioEditItem,
+  AudioEditOp,
+  CreateAudioEditRequest,
+  ReplacementUploadInitRequest,
+  ReplacementUploadInitResponse,
+};
+export type AudioEditsList = AudioEditHistoryResponse;
+export type AudioEditPreview = CreateAudioEditResponse;
+export type AudioEditPublishResult = PublishAudioEditResponse;
+export type SocialLinks = Record<string, string>;
 
 export type Platform = "youtube" | "soundcloud" | "spotify" | "apple_music";
 export const PLATFORM_NAME: Record<Platform, string> = {
@@ -63,14 +89,25 @@ export interface ArtistProfile {
   bio: string;
   avatarUrl: string | null;
   bannerUrl: string | null;
-  stats: { tracks: number; listens: number; votes: number; fans: number };
+  socialLinks?: SocialLinks;
+  stats: { tracks: number; listens: number; votes: number; fans: number; followers?: number };
 }
 export interface PublicArtist {
-  artist: { id: string; name: string; bio: string; avatarUrl: string | null; bannerUrl: string | null; votes: number };
+  artist: {
+    id: string;
+    name: string;
+    bio: string;
+    avatarUrl: string | null;
+    bannerUrl: string | null;
+    votes: number;
+    followerCount?: number;
+    socialLinks?: SocialLinks;
+  };
   tracks: SongItem[];
   links: LinkItem[];
   shows: Show[];
   saved: string[];
+  isFollowing?: boolean;
 }
 export interface TrackExtra {
   owner: boolean;
@@ -130,15 +167,59 @@ async function uploadImage(kind: "avatar" | "banner" | "cover", file: File, trac
   return data?.url ?? null;
 }
 
+async function uploadReplacementPut(
+  url: string,
+  file: Blob,
+  headers: Record<string, string> = {},
+  onProgress?: (p: number) => void,
+): Promise<void> {
+  if (onProgress) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("PUT", url);
+      for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v);
+      xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+      xhr.onload = () =>
+        xhr.status >= 200 && xhr.status < 300
+          ? resolve()
+          : reject(new ApiError(xhr.status, "upload_failed", "Încărcarea audio a eșuat."));
+      xhr.onerror = () => reject(new ApiError(0, "offline", "Fără conexiune la server."));
+      xhr.send(file);
+    });
+  }
+  const res = await fetch(url, {
+    method: "PUT",
+    body: file,
+    headers,
+    credentials: "same-origin",
+  }).catch(() => null);
+  if (!res) throw new ApiError(0, "offline", "Fără conexiune la server.");
+  if (!res.ok) throw new ApiError(res.status, "upload_failed", "Încărcarea audio a eșuat.");
+}
+
 export const enc = {
   // artist
   profile: () => asArtist(() => req<{ artist: ArtistProfile | null }>("GET", "/api/artist/profile")),
   createProfile: (name: string) => asArtist(() => req<{ artist: ArtistProfile }>("POST", "/api/artist/profile", { name })),
-  updateProfile: (body: { name?: string; bio?: string }) => asArtist(() => req<{ artist: ArtistProfile }>("PATCH", "/api/artist/profile", body)),
+  updateProfile: (body: { name?: string; bio?: string; socialLinks?: SocialLinks }) =>
+    asArtist(() => req<{ artist: ArtistProfile }>("PATCH", "/api/artist/profile", body)),
+  artistAnalytics: () => asArtist(() => req<ArtistAnalyticsResponse>("GET", "/api/artist/analytics")),
   uploadImage,
+  uploadReplacementPut,
   editTrack: (id: string, patch: TrackPatch) =>
     asArtist(() => req<{ ok: true; hookStartS: number; hookEndS: number; trimStartS: number; trimEndS: number }>("PATCH", `/api/artist/tracks/${id}`, patch)),
   deleteTrack: (id: string) => asArtist(() => req<{ ok: true }>("DELETE", `/api/artist/tracks/${id}`)),
+  audioEdits: (trackId: string) => asArtist(() => req<AudioEditsList>("GET", `/api/artist/tracks/${trackId}/audio-edits`)),
+  createReplacementUpload: (trackId: string, body: ReplacementUploadInitRequest) =>
+    asArtist(() => req<ReplacementUploadInitResponse>("POST", `/api/artist/tracks/${trackId}/replacement-uploads`, body)),
+  createAudioEdit: (trackId: string, body: CreateAudioEditRequest) =>
+    asArtist(() => req<AudioEditPreview>("POST", `/api/artist/tracks/${trackId}/audio-edits`, body)),
+  publishAudioEdit: (trackId: string, editId: string) =>
+    asArtist(() => req<AudioEditPublishResult>("POST", `/api/artist/tracks/${trackId}/audio-edits/${editId}/publish`)),
+  discardAudioEdit: (trackId: string, editId: string) =>
+    asArtist(() => req<{ ok: true }>("DELETE", `/api/artist/tracks/${trackId}/audio-edits/${editId}`)),
+  revertAudioEdit: (trackId: string, toEditId: string | null) =>
+    asArtist(() => req<AudioEditPublishResult>("POST", `/api/artist/tracks/${trackId}/audio-edits/revert`, { toEditId })),
   links: () => asArtist(() => req<{ links: LinkItem[] }>("GET", "/api/artist/links")),
   previewLink: (url: string) => asArtist(() => req<{ preview: LinkPreview }>("POST", "/api/artist/links", { url, preview: true })),
   addLink: (url: string, trackId?: string | null) => asArtist(() => req<{ link: LinkItem }>("POST", "/api/artist/links", { url, trackId: trackId ?? null })),

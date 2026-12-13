@@ -27,9 +27,19 @@ import {
 import { PLATFORM_LIMITS } from '@/shared/taxonomy';
 import { getEnv } from '@/server/env';
 import { renderUgcClip } from '../../workers/ugc-ffmpeg/src/render';
+import {
+  AudioEditValidationError,
+  checkMp3LameAvailable,
+  renderAudioEditFromBuffers,
+  type AudioEditRenderOp,
+  type RenderAudioEditResult,
+} from '../../workers/ugc-ffmpeg/src/audio-edit';
+
+export { checkMp3LameAvailable, type AudioEditRenderOp };
 
 const DEFAULT_CLIENT_TIMEOUT_MS = 50_000;
 const HOMEBREW_FFMPEG_FULL = '/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg';
+const HOMEBREW_FFPROBE_FULL = '/opt/homebrew/opt/ffmpeg-full/bin/ffprobe';
 
 export class UgcClientError extends Error {
   readonly status: number;
@@ -89,6 +99,12 @@ function resolveLocalFfmpegBin(envBin?: string): string {
   if (envBin?.trim()) return envBin.trim();
   if (existsSync(HOMEBREW_FFMPEG_FULL)) return HOMEBREW_FFMPEG_FULL;
   return 'ffmpeg';
+}
+
+function resolveLocalFfprobeBin(envBin?: string): string {
+  if (envBin?.trim()) return envBin.trim();
+  if (existsSync(HOMEBREW_FFPROBE_FULL)) return HOMEBREW_FFPROBE_FULL;
+  return 'ffprobe';
 }
 
 function isLoopbackHost(hostname: string): boolean {
@@ -397,4 +413,54 @@ export async function requestUgcRender(
   }
 
   return parsed.data;
+}
+
+export interface RequestAudioEditInput {
+  sourceBuf: Buffer;
+  sourceExt: string;
+  replacementBuf?: Buffer;
+  replacementExt?: string;
+  op: AudioEditRenderOp;
+  startS?: number;
+  endS?: number;
+  durationS: number;
+  fadeS?: number;
+  signal?: AbortSignal;
+}
+
+export type RequestAudioEditResult = RenderAudioEditResult;
+
+/**
+ * Executes an artist live audio edit (`cut`, `replace_range`, `replace_all`) directly on buffers
+ * using the canonical FFmpeg `execFile` engine (320 kbps CBR MP3, zero shell, zero base64 bloat).
+ */
+export async function requestAudioEdit(
+  input: RequestAudioEditInput,
+): Promise<RequestAudioEditResult> {
+  let envFfmpeg = process.env.FFMPEG_BIN;
+  let envFfprobe = process.env.FFPROBE_BIN;
+  try {
+    const env = getEnv();
+    envFfmpeg = env.FFMPEG_BIN ?? envFfmpeg;
+    envFfprobe = env.FFPROBE_BIN ?? envFfprobe;
+  } catch {
+    // Allow execution in isolated unit tests without full DB env variables.
+  }
+
+  try {
+    return await renderAudioEditFromBuffers({
+      ...input,
+      ffmpegBin: resolveLocalFfmpegBin(envFfmpeg),
+      ffprobeBin: resolveLocalFfprobeBin(envFfprobe),
+    });
+  } catch (err) {
+    if (err instanceof AudioEditValidationError) {
+      throw new UgcClientError(400, 'validation_failed', err.message);
+    }
+    throw new UgcClientError(
+      502,
+      'upstream_failed',
+      err instanceof Error ? err.message : 'Editarea audio FFmpeg a eșuat.',
+    );
+  }
 }

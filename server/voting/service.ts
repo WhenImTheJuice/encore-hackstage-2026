@@ -169,8 +169,8 @@ export async function startListen(
 ): Promise<ListenStartResponse> {
   try {
     const res = await query<{ id: string; track_id: string; started_at: Date | string; qualified_at: Date | string | null }>(
-      `INSERT INTO listens (voter_id, track_id, data_origin, started_at)
-       SELECT $1::uuid, t.id, $3, now()
+      `INSERT INTO listens (voter_id, track_id, data_origin, started_at, audio_version)
+       SELECT $1::uuid, t.id, $3, now(), t.audio_version
          FROM tracks t
         WHERE t.id = $2::uuid AND t.status = 'ready' AND t.moderation = 'approved'
        ON CONFLICT (voter_id, track_id)

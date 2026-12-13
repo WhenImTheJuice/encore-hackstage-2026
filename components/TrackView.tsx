@@ -1,10 +1,11 @@
 "use client";
-// One track, album-page style, from GET /api/tracks/[id]. Artist: notes, listeners, clip.
-// Label: same, plus genre correction and moderation.
+// One track, album-page style, from GET /api/tracks/[id].
+// Artist mode: 4 crisp tabs (Prezentare, Editor audio, Clip 9:16, Feedback), deep-linkable via ?tab=.
+// Label mode: direct full breakdown + genre override + moderation + TrackDetails.
 import { ChevronDown, Crown, Film, SlidersHorizontal, Trash2, TriangleAlert } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
 import { api, type ApiError, type TrackDetail } from "@/lib/api";
 import { enc } from "@/lib/encore";
 import { count, L } from "@/lib/labels";
@@ -18,12 +19,29 @@ import { ClipExport } from "./ClipExport";
 import { Cover, palette } from "./Cover";
 import { PauseGlyph, PlayGlyph } from "./Icons";
 import { RetentionChart } from "./RetentionChart";
+import { SectionEditor } from "./SectionEditor";
 import { BackBar } from "./Shell";
 import { TrackDetails } from "./TrackDetails";
 import { TrackEdit } from "./TrackEdit";
-import { AiPill, Menu, Segmented, Sheet, toast } from "./ui";
+import { AiPill, Menu, nf, Segmented, Sheet, toast } from "./ui";
 
 export type StatusKey = "analyzing" | "live" | "shortlist" | "review" | "rejected";
+type ArtistTab = "overview" | "edit" | "clip" | "feedback";
+const VALID_TABS: readonly ArtistTab[] = ["overview", "edit", "clip", "feedback"];
+
+function parseTab(raw: string | null): ArtistTab {
+  if (raw && (VALID_TABS as readonly string[]).includes(raw)) return raw as ArtistTab;
+  return "overview";
+}
+
+function TabParamSync({ onTab }: { onTab: (tab: ArtistTab) => void }) {
+  const search = useSearchParams();
+  const raw = search.get("tab");
+  useEffect(() => {
+    if (raw) onTab(parseTab(raw));
+  }, [raw, onTab]);
+  return null;
+}
 
 export function statusOf(t: { status: string; moderation: string; id?: string; trackId?: string }, top5: string[]): StatusKey {
   if (t.status !== "ready") return "analyzing";
@@ -66,11 +84,16 @@ export function TrackView({
   const router = useRouter();
   const p = usePlayer();
   const shortlist = useApi("shortlist", api.shortlist);
+  const [tab, setTab] = useState<ArtistTab>(() => {
+    if (typeof window === "undefined") return "overview";
+    return parseTab(new URLSearchParams(window.location.search).get("tab"));
+  });
   const [fixOpen, setFixOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [modBusy, setModBusy] = useState(false);
   const [genreBusy, setGenreBusy] = useState(false);
+
   const { track, analysis, retention } = detail;
   const top5 = (shortlist.data?.items ?? []).map((x) => x.trackId);
   const st = statusOf({ ...track }, top5);
@@ -90,6 +113,16 @@ export function TrackView({
   const hideDuplicateVocal =
     analysis?.language === "instrumental" &&
     (analysis.vocal === "instrumental" || (analysis.vocal as string) === "fara_voce");
+
+  const selectTab = (next: ArtistTab) => {
+    setTab(next);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      if (next === "overview") url.searchParams.delete("tab");
+      else url.searchParams.set("tab", next);
+      window.history.replaceState(null, "", url.pathname + url.search);
+    }
+  };
 
   const playFull = () => {
     if (!track.audioUrl) return;
@@ -149,8 +182,175 @@ export function TrackView({
     }
   };
 
+  const analyzingCard = (
+    <section className="section">
+      <div className="card analyzing-card">
+        {track.status === "failed" ? (
+          <p className="headline">{t.artist.failed}</p>
+        ) : (
+          <>
+            <span className="spin" style={{ width: 18, height: 18 }} />
+            <p className="headline">{t.artist.analyzingLong}</p>
+          </>
+        )}
+      </div>
+    </section>
+  );
+
+  const detailsBlock = analysis && (
+    <section className="section">
+      <div className="section-head">
+        <h2 className="title-2">
+          {lang === "ro" ? "Detalii piesă" : "Song details"} <AiPill />
+        </h2>
+        {mode === "artist" && (
+          <button type="button" className="btn btn-text" onClick={() => setFixOpen(true)}>
+            {t.artist.fix}
+          </button>
+        )}
+      </div>
+      <div className="kv">
+        <div className="card">
+          <div className="k">{t.artist.genre}</div>
+          <div className="v">
+            {L.genre(analysis.effectiveGenre, lang)}
+            {analysis.secondary_genre && <small>{L.genre(analysis.secondary_genre, lang)}</small>}
+          </div>
+        </div>
+        <div className="card">
+          <div className="k">{t.common.language}</div>
+          <div className="v">{L.language(analysis.language, lang)}</div>
+        </div>
+        {!hideDuplicateVocal && (
+          <div className="card">
+            <div className="k">{t.artist.vocal}</div>
+            <div className="v">{L.vocal(analysis.vocal, lang)}</div>
+          </div>
+        )}
+        <div className="card">
+          <div className="k">{t.artist.moods}</div>
+          <div className="v">{analysis.moods.map((m) => L.mood(m, lang)).join(", ")}</div>
+        </div>
+      </div>
+      {detail.extra && detail.extra.artistTags.length > 0 && (
+        <div className="chips" style={{ marginTop: 12, marginBottom: 12 }}>
+          {detail.extra.artistTags.map((g) => (
+            <span key={g} className="chip chip-outline">
+              #{g}
+            </span>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+
+  const retentionBlock = (
+    <section className="section">
+      <div className="section-head">
+        <h2 className="title-2">
+          {mode === "artist" ? (lang === "ro" ? "Unde rămân ascultătorii" : "Where listeners stay") : t.artist.listeners}
+        </h2>
+        {detail.qualifiedListens > 0 && <span className="subhead num">{`${count(detail.qualifiedListens, "listens", lang)} · ${count(detail.votes, "votes", lang)}`}</span>}
+      </div>
+      {hasCurve ? (
+        <div className="card retention">
+          <div className="ret-side">
+            <div className="big-num">{curve[15]}%</div>
+            <p className="subhead">{t.artist.stayed}</p>
+            <div className="row2">
+              <div>
+                {t.artist.biggestDrop}
+                <b>{retention.peakDropSecond !== null ? `${retention.peakDropSecond}s` : "—"}</b>
+              </div>
+              <div>
+                {t.artist.approval}
+                <b>{Math.round(detail.approvalRatePct)}%</b>
+              </div>
+              <div>
+                {t.artist.median}
+                <b>{Math.round(detail.roundMedianApprovalRatePct)}%</b>
+              </div>
+              {stage && stage.pollAppearances > 0 && (
+                <div>
+                  {t.artist.stageWins}
+                  <b>{stage.stageWins}</b>
+                </div>
+              )}
+            </div>
+          </div>
+          <RetentionChart curve={curve} peak={retention.peakDropSecond ?? -1} />
+        </div>
+      ) : (
+        <div className="card" style={{ padding: 22 }}>
+          <p className="subhead">{t.artist.noData}</p>
+        </div>
+      )}
+    </section>
+  );
+
+  const feedbackBlock = analysis && (
+    <>
+      <section className="section">
+        <div className="section-head">
+          <h2 className="title-2">
+            {t.artist.standsOut} <AiPill />
+          </h2>
+        </div>
+        <div className="card distinct">
+          <p>{analysis.distinctive}</p>
+        </div>
+        <div className="pros">
+          <div className="card">
+            <div className="k eyebrow">{t.artist.strengths}</div>
+            <ul className="bullets">
+              {analysis.strengths.map((x, i) => (
+                <li key={`${i}-${x}`}>{x}</li>
+              ))}
+            </ul>
+          </div>
+          <div className="card">
+            <div className="k eyebrow">{t.artist.toWork}</div>
+            <ul className="bullets warn">
+              {analysis.gaps.map((x, i) => (
+                <li key={`${i}-${x}`}>{x}</li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section className="section">
+        <div className="section-head">
+          <h2 className="title-2">
+            {t.artist.notes} <AiPill />
+          </h2>
+        </div>
+        <div className="notes">
+          {analysis.mentorship_notes.map((n, i) => (
+            <div key={`${i}-${n}`} className="card note">
+              <div className="n">{i + 1}</div>
+              <p>{n}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+    </>
+  );
+
+  const artistTabs = [
+    { value: "overview" as const, label: lang === "ro" ? "Prezentare" : "Overview" },
+    { value: "edit" as const, label: lang === "ro" ? "Editor audio" : "Audio editor" },
+    { value: "clip" as const, label: lang === "ro" ? "Clip 9:16" : "9:16 Clip" },
+    { value: "feedback" as const, label: "Feedback" },
+  ];
+
   return (
     <div className="page" style={{ position: "relative" }}>
+      {mode === "artist" && (
+        <Suspense fallback={null}>
+          <TabParamSync onTab={setTab} />
+        </Suspense>
+      )}
       <div className="tint" aria-hidden style={{ background: `radial-gradient(50% 60% at 30% 40%, ${c1}, transparent 70%), radial-gradient(40% 50% at 70% 30%, ${c2}, transparent 70%)` }} />
       <BackBar href={resolvedBackHref} label={resolvedBackLabel} />
       <header className="track-head">
@@ -205,13 +405,13 @@ export function TrackView({
             {mode === "artist" ? (
               <>
                 {detail.extra?.owner && (
-                  <button type="button" className="btn btn-primary" onClick={() => document.getElementById("edit")?.scrollIntoView({ behavior: "smooth", block: "start" })}>
+                  <button type="button" className="btn btn-primary" onClick={() => selectTab("edit")}>
                     <SlidersHorizontal strokeWidth={2.4} />
                     {t.artist.edit}
                   </button>
                 )}
                 {analysis && (
-                  <button type="button" className="btn btn-gray" onClick={() => document.getElementById("clip")?.scrollIntoView({ behavior: "smooth", block: "start" })}>
+                  <button type="button" className="btn btn-gray" onClick={() => selectTab("clip")}>
                     <Film strokeWidth={2.2} />
                     {t.artist.clip}
                   </button>
@@ -284,158 +484,82 @@ export function TrackView({
         </div>
       </header>
 
-      {!analysis ? (
-        <section className="section">
-          <div className="card analyzing-card">
-            {track.status === "failed" ? (
-              <p className="headline">{t.artist.failed}</p>
-            ) : (
-              <>
-                <span className="spin" style={{ width: 18, height: 18 }} />
-                <p className="headline">{t.artist.analyzingLong}</p>
-              </>
-            )}
+      {mode === "artist" ? (
+        <>
+          <div style={{ margin: "18px 0 6px" }}>
+            <Segmented<ArtistTab>
+              value={tab}
+              onChange={selectTab}
+              label={lang === "ro" ? "Secțiuni piesă" : "Song sections"}
+              options={artistTabs}
+            />
           </div>
-        </section>
+
+          {tab === "overview" && (
+            <>
+              <div className="studio-stats" style={{ marginTop: 18, marginBottom: 8 }}>
+                <div className="card stat">
+                  <b className="num">{nf(detail.qualifiedListens, lang)}</b>
+                  <span>{t.artist.listeners}</span>
+                </div>
+                <div className="card stat">
+                  <b className="num">{nf(detail.extra?.saves ?? 0, lang)}</b>
+                  <span>{lang === "ro" ? "Salvate" : "Saves"}</span>
+                </div>
+                <div className="card stat">
+                  <b className="num">{detail.qualifiedListens > 0 ? `${Math.round(detail.approvalRatePct)}%` : "—"}</b>
+                  <span>{t.artist.approval}</span>
+                </div>
+                <div className="card stat">
+                  <b className="num">{hasCurve ? `${curve[15]}%` : "—"}</b>
+                  <span>{lang === "ro" ? "Finalizare" : "Completion"}</span>
+                </div>
+              </div>
+              {!analysis ? analyzingCard : detailsBlock}
+              {retentionBlock}
+            </>
+          )}
+
+          {tab === "edit" && (
+            detail.extra?.owner && track.status === "ready" ? (
+              <>
+                <SectionEditor detail={detail} onChange={onChange} />
+                <TrackEdit detail={detail} onChange={onChange} />
+              </>
+            ) : (
+              analyzingCard
+            )
+          )}
+
+          {tab === "clip" && (
+            analysis ? (
+              <section className="section" id="clip" style={{ scrollMarginTop: 24 }}>
+                <div className="section-head">
+                  <h2 className="title-2">{t.artist.clip}</h2>
+                  <span className="subhead">Vertical 9:16</span>
+                </div>
+                <ClipExport detail={detail} />
+              </section>
+            ) : (
+              analyzingCard
+            )
+          )}
+
+          {tab === "feedback" && (!analysis ? analyzingCard : feedbackBlock)}
+        </>
       ) : (
         <>
-          <section className="section">
-            <div className="section-head">
-              <h2 className="title-2">
-                {t.artist.tags} <AiPill />
-              </h2>
-              {mode === "artist" && (
-                <button type="button" className="btn btn-text" onClick={() => setFixOpen(true)}>
-                  {t.artist.fix}
-                </button>
-              )}
-            </div>
-            <div className="kv">
-              <div className="card">
-                <div className="k">{t.artist.genre}</div>
-                <div className="v">
-                  {L.genre(analysis.effectiveGenre, lang)}
-                  {analysis.secondary_genre && <small>{L.genre(analysis.secondary_genre, lang)}</small>}
-                </div>
-              </div>
-              <div className="card">
-                <div className="k">{t.common.language}</div>
-                <div className="v">{L.language(analysis.language, lang)}</div>
-              </div>
-              {!hideDuplicateVocal && (
-                <div className="card">
-                  <div className="k">{t.artist.vocal}</div>
-                  <div className="v">{L.vocal(analysis.vocal, lang)}</div>
-                </div>
-              )}
-              <div className="card">
-                <div className="k">{t.artist.moods}</div>
-                <div className="v">{analysis.moods.map((m) => L.mood(m, lang)).join(", ")}</div>
-              </div>
-            </div>
-            {detail.extra && detail.extra.artistTags.length > 0 && (
-              <div className="chips" style={{ marginTop: 12, marginBottom: 12 }}>
-                {detail.extra.artistTags.map((g) => (
-                  <span key={g} className="chip chip-outline">
-                    #{g}
-                  </span>
-                ))}
-              </div>
-            )}
-            <div className="card distinct">
-              <div className="k eyebrow">{t.artist.standsOut}</div>
-              <p>{analysis.distinctive}</p>
-            </div>
-            <div className="pros">
-              <div className="card">
-                <div className="k eyebrow">{t.artist.strengths}</div>
-                <ul className="bullets">
-                  {analysis.strengths.map((x, i) => (
-                    <li key={`${i}-${x}`}>{x}</li>
-                  ))}
-                </ul>
-              </div>
-              <div className="card">
-                <div className="k eyebrow">{t.artist.toWork}</div>
-                <ul className="bullets warn">
-                  {analysis.gaps.map((x, i) => (
-                    <li key={`${i}-${x}`}>{x}</li>
-                  ))}
-                </ul>
-              </div>
-            </div>
-          </section>
-
-          <section className="section">
-            <div className="section-head">
-              <h2 className="title-2">
-                {t.artist.notes} <AiPill />
-              </h2>
-            </div>
-            <div className="notes">
-              {analysis.mentorship_notes.map((n, i) => (
-                <div key={`${i}-${n}`} className="card note">
-                  <div className="n">{i + 1}</div>
-                  <p>{n}</p>
-                </div>
-              ))}
-            </div>
-          </section>
+          {!analysis ? (
+            analyzingCard
+          ) : (
+            <>
+              {detailsBlock}
+              {feedbackBlock}
+            </>
+          )}
+          {retentionBlock}
+          <TrackDetails detail={detail} />
         </>
-      )}
-
-      <section className="section">
-        <div className="section-head">
-          <h2 className="title-2">{t.artist.listeners}</h2>
-          {detail.qualifiedListens > 0 && <span className="subhead num">{`${count(detail.qualifiedListens, "listens", lang)} · ${count(detail.votes, "votes", lang)}`}</span>}
-        </div>
-        {hasCurve ? (
-          <div className="card retention">
-            <div className="ret-side">
-              <div className="big-num">{curve[15]}%</div>
-              <p className="subhead">{t.artist.stayed}</p>
-              <div className="row2">
-                <div>
-                  {t.artist.biggestDrop}
-                  <b>{retention.peakDropSecond !== null ? `${retention.peakDropSecond}s` : "—"}</b>
-                </div>
-                <div>
-                  {t.artist.approval}
-                  <b>{Math.round(detail.approvalRatePct)}%</b>
-                </div>
-                <div>
-                  {t.artist.median}
-                  <b>{Math.round(detail.roundMedianApprovalRatePct)}%</b>
-                </div>
-                {stage && stage.pollAppearances > 0 && (
-                  <div>
-                    {t.artist.stageWins}
-                    <b>{stage.stageWins}</b>
-                  </div>
-                )}
-              </div>
-            </div>
-            <RetentionChart curve={curve} peak={retention.peakDropSecond ?? -1} />
-          </div>
-        ) : (
-          <div className="card" style={{ padding: 22 }}>
-            <p className="subhead">{t.artist.noData}</p>
-          </div>
-        )}
-      </section>
-
-      {mode === "artist" && detail.extra?.owner && track.status === "ready" && <TrackEdit detail={detail} onChange={onChange} />}
-
-      {mode === "label" && <TrackDetails detail={detail} />}
-
-      {mode === "artist" && analysis && (
-        <section className="section" id="clip" style={{ scrollMarginTop: 24 }}>
-          <div className="section-head">
-            <h2 className="title-2">{t.artist.clip}</h2>
-            <span className="subhead">Vertical 9:16</span>
-          </div>
-          <ClipExport detail={detail} />
-        </section>
       )}
 
       <FixSheet open={fixOpen} onClose={() => setFixOpen(false)} trackId={track.id} />

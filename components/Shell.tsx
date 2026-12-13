@@ -1,5 +1,6 @@
 "use client";
 import {
+  BarChart3,
   ChartNoAxesColumnIncreasing,
   Check,
   ChevronLeft,
@@ -61,6 +62,7 @@ const I = {
   stage: { href: "/break", key: "break", icon: Speaker },
   pass: { href: "/pass", key: "pass", icon: Ticket },
   profile: { href: "/artist", key: "artist", icon: UserRound },
+  artistStats: { href: "/artist/analytics", key: "radar", icon: BarChart3 },
   upload: { href: "/upload", key: "upload", icon: Upload },
   inbox: { href: "/dashboard", key: "dashboard", icon: Inbox },
   review: { href: "/dashboard/review", key: "review", icon: ShieldCheck },
@@ -74,7 +76,7 @@ const FAN: Item[] = [I.vote, I.library, I.lineup, I.stage, I.pass];
 /** Sidebar groups (Apple Music style section headers). An artist is also a listener. */
 const SECTIONS: Record<Role, { title?: SectionKey; items: Item[] }[]> = {
   fan: [{ items: FAN }],
-  artist: [{ items: FAN }, { title: "studio", items: [I.profile, I.upload] }],
+  artist: [{ items: FAN }, { title: "studio", items: [I.profile, I.artistStats, I.upload] }],
   label: [
     { title: "ar", items: [I.inbox, I.top] },
     { title: "admin", items: [I.review] },
@@ -84,7 +86,7 @@ const SECTIONS: Record<Role, { title?: SectionKey; items: Item[] }[]> = {
 /** Phone tab bar: at most 5, the ones used most. */
 const TABS: Record<Role, Item[]> = {
   fan: FAN,
-  artist: [I.vote, I.library, I.lineup, I.profile, I.upload],
+  artist: [I.vote, I.library, I.profile, I.artistStats, I.upload],
   label: [I.inbox, I.review, I.top, I.dj, I.stats],
 };
 
@@ -104,6 +106,7 @@ function useFromParam(path: string) {
 function activeHref(path: string, items: Item[], from?: string | null) {
   const hits = items.filter((n) => path === n.href || path.startsWith(n.href + "/"));
   const best = hits.sort((a, b) => b.href.length - a.href.length)[0]?.href;
+  if (best === "/artist" && (path === "/artist/analytics" || path.startsWith("/artist/analytics/"))) return undefined;
   if (best === "/dashboard" && path !== "/dashboard") {
     if (from === "top" && items.some((n) => n.href === "/dashboard/top")) return "/dashboard/top";
     if (from === "review" && items.some((n) => n.href === "/dashboard/review")) return "/dashboard/review";
@@ -287,7 +290,7 @@ function Sidebar({ role, path, from, canSwitch }: { role: Role; path: string; fr
                   <Icon strokeWidth={2} />
                   <span>{t.nav[n.key]}</span>
                   {n.key === "review" && (pending.data ?? 0) > 0 && <span className="nav-badge num">{pending.data}</span>}
-                  {n.key === "radar" && <span className="nav-live" aria-hidden />}
+                  {n.href === "/radar" && <span className="nav-live" aria-hidden />}
                 </Link>
               );
             })}
