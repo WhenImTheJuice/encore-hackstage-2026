@@ -1,7 +1,12 @@
 import type { QueryResultRow } from 'pg';
-import { suggestBreakPoll, type BreakCandidateTrack } from '@/server/analysis/break-curator';
+import {
+  fetchRecentlyPlayedTrackIds,
+  suggestBreakPoll,
+  type BreakCandidateTrack,
+} from '@/server/analysis/break-curator';
 import { scoreTrack } from '@/server/analysis/scoring';
 import { query } from '@/server/db/client';
+import { getStorage } from '@/server/storage';
 import {
   enforceRateLimit,
   guarded,
@@ -18,6 +23,7 @@ import {
 } from '@/shared/contracts';
 import {
   DEFAULT_CATALOG_GAPS,
+  PLATFORM_LIMITS,
   isGenre,
   isMood,
   type ConfidenceLevel,
@@ -36,6 +42,10 @@ interface CandidateTrackRow extends QueryResultRow {
   title: string;
   stage_name: string;
   is_signed: boolean;
+  storage_key: string;
+  duration_s: number | null;
+  hook_start_s: number;
+  hook_end_s: number;
   genre: Genre;
   secondary_genre: Genre | null;
   manual_genre_override: Genre | null;
@@ -56,7 +66,7 @@ const DEFAULT_CRITERIA: TriageCriteria = {
   catalogGaps: DEFAULT_CATALOG_GAPS.map((g) => CatalogGapSchema.parse(g)),
 };
 
-/** POST /api/dj/break-polls/suggest : AI Bridge Curator (3-4 options + mandatory Wildcard Emergent). */
+/** POST /api/dj/break-polls/suggest : AI Bridge Curator (2-12 options, 60m anti-repeat, wildcard guarantee). */
 export async function POST(req: Request): Promise<Response> {
   return guarded('dj.break-polls.suggest', async () => {
     const gate = requireDashboard(req);
@@ -67,49 +77,59 @@ export async function POST(req: Request): Promise<Response> {
     const parsed = await parseJsonBody(req, SuggestBreakPollRequestSchema, { maxBytes: 16 * 1024 });
     if (!parsed.ok) return parsed.response;
 
-    const { rows } = await query<CandidateTrackRow>(
-      `SELECT t.id AS track_id,
-              t.title,
-              ar.stage_name,
-              ar.is_signed,
-              an.genre,
-              an.secondary_genre,
-              an.manual_genre_override,
-              an.moods,
-              an.language,
-              an.vocal,
-              an.confidence,
-              an.distinctive,
-              COALESCE(ql.qualified_listens, 0) AS qualified_listens,
-              COALESCE(tv.votes, 0) AS votes
-         FROM tracks t
-         JOIN artists ar ON ar.id = t.artist_id
-         JOIN analyses an ON an.sha256 = t.sha256
-         LEFT JOIN (
-           SELECT track_id, count(*) AS qualified_listens
-             FROM listens
-            WHERE qualified_at IS NOT NULL
-            GROUP BY track_id
-         ) ql ON ql.track_id = t.id
-         LEFT JOIN (
-           SELECT track_id, count(*) AS votes
-             FROM votes
-            GROUP BY track_id
-         ) tv ON tv.track_id = t.id
-        WHERE t.status = 'ready'
-          AND t.moderation = 'approved'
-        ORDER BY t.created_at DESC
-        LIMIT 200`,
-      [],
-    );
+    const [{ rows }, recentTrackIds] = await Promise.all([
+      query<CandidateTrackRow>(
+        `SELECT t.id AS track_id,
+                t.title,
+                ar.stage_name,
+                ar.is_signed,
+                t.storage_key,
+                t.duration_s,
+                t.hook_start_s,
+                t.hook_end_s,
+                an.genre,
+                an.secondary_genre,
+                an.manual_genre_override,
+                an.moods,
+                an.language,
+                an.vocal,
+                an.confidence,
+                an.distinctive,
+                COALESCE(ql.qualified_listens, 0) AS qualified_listens,
+                COALESCE(tv.votes, 0) AS votes
+           FROM tracks t
+           JOIN artists ar ON ar.id = t.artist_id
+           JOIN analyses an ON an.sha256 = t.sha256
+           LEFT JOIN (
+             SELECT track_id, count(*) AS qualified_listens
+               FROM listens
+              WHERE qualified_at IS NOT NULL
+              GROUP BY track_id
+           ) ql ON ql.track_id = t.id
+           LEFT JOIN (
+             SELECT track_id, count(*) AS votes
+               FROM votes
+              GROUP BY track_id
+           ) tv ON tv.track_id = t.id
+          WHERE t.status = 'ready'
+            AND t.moderation = 'approved'
+          ORDER BY t.created_at DESC
+          LIMIT 200`,
+        [],
+      ),
+      fetchRecentlyPlayedTrackIds(parsed.data.stageName, 60),
+    ]);
 
-    if (rows.length < 3) {
+    const minRequired = Math.min(parsed.data.optionCount, 3);
+    if (rows.length < minRequired) {
       throw new ServiceError(
         409,
         'conflict',
-        `Sunt necesare minim 3 piese aprobate și analizate pentru sugestia AI (disponibile: ${rows.length}).`,
+        `Sunt necesare minim ${minRequired} piese aprobate și analizate pentru sugestia AI (disponibile: ${rows.length}).`,
       );
     }
+
+    const rowByTrackId = new Map(rows.map((r) => [r.track_id, r]));
 
     const candidates: BreakCandidateTrack[] = rows.map((row) => {
       const effectiveGenre: Genre = isGenre(row.manual_genre_override)
@@ -147,17 +167,59 @@ export async function POST(req: Request): Promise<Response> {
         isUnsigned: !row.is_signed,
         catalogGapMatched: triage.matchedCatalogGaps.length > 0,
         distinctive: row.distinctive,
+        storageKey: row.storage_key,
+        durationS: row.duration_s !== null ? Number(row.duration_s) : null,
       };
     });
 
-    const suggestion = await suggestBreakPoll({
-      stageName: parsed.data.stageName,
-      outgoingVibe: parsed.data.outgoingVibe,
-      incomingVibe: parsed.data.incomingVibe,
-      optionCount: parsed.data.optionCount,
-      candidates,
-    });
+    const suggestion = SuggestBreakPollResponseSchema.parse(
+      await suggestBreakPoll({
+        stageName: parsed.data.stageName,
+        outgoingVibe: parsed.data.outgoingVibe,
+        incomingVibe: parsed.data.incomingVibe,
+        optionCount: parsed.data.optionCount,
+        excludeTrackIds: Array.from(recentTrackIds),
+        candidates,
+      }),
+    );
 
-    return jsonOk(SuggestBreakPollResponseSchema.parse(suggestion));
+    const includeMedia = new URL(req.url).searchParams.get('includeMedia') === '1';
+    if (!includeMedia) {
+      return jsonOk(suggestion);
+    }
+
+    const storage = getStorage();
+    const enrichedOptions = await Promise.all(
+      suggestion.options.map(async (opt) => {
+        const row = rowByTrackId.get(opt.trackId);
+        let previewUrl: string | null = null;
+        if (row?.storage_key) {
+          try {
+            previewUrl = await storage.getSignedGetUrl(
+              row.storage_key,
+              PLATFORM_LIMITS.MEDIA_URL_TTL_SECONDS,
+            );
+          } catch {
+            previewUrl = null;
+          }
+        }
+        const hookStartS = Math.max(0, Number(row?.hook_start_s ?? 0));
+        const hookEndS = Math.max(hookStartS + 1, Number(row?.hook_end_s ?? hookStartS + 15));
+        const durationS =
+          row && row.duration_s !== null && Number(row.duration_s) > 0
+            ? Number(row.duration_s)
+            : null;
+        return {
+          ...opt,
+          previewUrl,
+          audioUrl: previewUrl,
+          durationS,
+          hookStartS,
+          hookEndS,
+        };
+      }),
+    );
+
+    return jsonOk({ ...suggestion, options: enrichedOptions });
   });
 }

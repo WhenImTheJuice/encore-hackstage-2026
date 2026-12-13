@@ -1,5 +1,6 @@
 import { getAiRuntimeStatus } from '@/server/analysis/provider';
 import { query } from '@/server/db/client';
+import { getQrMetrics } from '@/server/encore/qr';
 import { getBreakTakeoverMetrics } from '@/server/voting/break-polls';
 import { DashboardMetricsResponseSchema } from '@/shared/contracts';
 import { dashboardRuntimeInfo } from '@/server/voting/dashboard';
@@ -47,7 +48,7 @@ export async function GET(req: Request): Promise<Response> {
     const limited = enforceRateLimit(req, 'dashboard-metrics', 120, 60_000);
     if (limited) return limited;
 
-    const [analyses, tracks, listens, audits, auditLog, breakTakeover] = await Promise.all([
+    const [analyses, tracks, listens, audits, auditLog, breakTakeover, qrMetrics] = await Promise.all([
       query<AnalysisStatsRow>(
         `SELECT count(*) AS analyses_count,
                 percentile_cont(0.5) WITHIN GROUP (ORDER BY latency_ms) AS median_latency_ms,
@@ -79,6 +80,7 @@ export async function GET(req: Request): Promise<Response> {
         [],
       ),
       getBreakTakeoverMetrics(),
+      getQrMetrics(),
     ]);
 
     const a = analyses.rows[0];
@@ -88,37 +90,43 @@ export async function GET(req: Request): Promise<Response> {
     const info = dashboardRuntimeInfo();
     const aiRuntime = getAiRuntimeStatus();
 
-    return jsonOk(
-      DashboardMetricsResponseSchema.parse({
-        analysesCount: Number(a?.analyses_count ?? 0),
-        medianLatencyMs: Math.round(Number(a?.median_latency_ms ?? 0)),
-        maxLatencyMs: Number(a?.max_latency_ms ?? 0),
-        avgCostUsd: avgCost,
-        totalCostUsd: Number(a?.total_cost_usd ?? 0),
-        projectedCost10kUsd: avgCost * 10_000,
-        totalTracks: Number(t?.total_tracks ?? 0),
-        approvedTracks: Number(t?.approved_tracks ?? 0),
-        pendingModerationTracks: Number(t?.pending_tracks ?? 0),
-        totalQualifiedListens: Number(l?.total_qualified ?? 0),
-        liveRoomListens: Number(l?.live_room ?? 0),
-        ticketListens: Number(l?.ticket ?? 0),
-        seedListens: Number(l?.seed ?? 0),
-        blindAuditsCompleted: Number(audits.rows[0]?.n ?? 0),
-        aiProviderMode: info.aiProviderMode,
-        storageDriver: info.storageDriver,
-        aiRuntimeStatus: aiRuntime.status,
-        aiRuntimeLabel: aiRuntime.label,
-        breakTakeover,
-        auditLog: auditLog.rows.map((r) => ({
-          id: r.id,
-          actor: r.actor,
-          action: r.action,
-          targetType: r.target_type,
-          targetId: r.target_id,
-          details: r.details ?? {},
-          createdAt: r.created_at.toISOString(),
-        })),
-      }),
-    );
+    const base = DashboardMetricsResponseSchema.parse({
+      analysesCount: Number(a?.analyses_count ?? 0),
+      medianLatencyMs: Math.round(Number(a?.median_latency_ms ?? 0)),
+      maxLatencyMs: Number(a?.max_latency_ms ?? 0),
+      avgCostUsd: avgCost,
+      totalCostUsd: Number(a?.total_cost_usd ?? 0),
+      projectedCost10kUsd: avgCost * 10_000,
+      totalTracks: Number(t?.total_tracks ?? 0),
+      approvedTracks: Number(t?.approved_tracks ?? 0),
+      pendingModerationTracks: Number(t?.pending_tracks ?? 0),
+      totalQualifiedListens: Number(l?.total_qualified ?? 0),
+      liveRoomListens: Number(l?.live_room ?? 0),
+      ticketListens: Number(l?.ticket ?? 0),
+      seedListens: Number(l?.seed ?? 0),
+      blindAuditsCompleted: Number(audits.rows[0]?.n ?? 0),
+      aiProviderMode: info.aiProviderMode,
+      storageDriver: info.storageDriver,
+      aiRuntimeStatus: aiRuntime.status,
+      aiRuntimeLabel: aiRuntime.label,
+      activeTickets: qrMetrics.activeTickets,
+      breakTakeover,
+      auditLog: auditLog.rows.map((r) => ({
+        id: r.id,
+        actor: r.actor,
+        action: r.action,
+        targetType: r.target_type,
+        targetId: r.target_id,
+        details: r.details ?? {},
+        createdAt: r.created_at.toISOString(),
+      })),
+    });
+
+    return jsonOk({
+      ...base,
+      qr: qrMetrics,
+      activeTickets: qrMetrics.activeTickets,
+      stagePollVotes: qrMetrics.stagePollVotes,
+    });
   });
 }

@@ -10,6 +10,7 @@ import {
   Library,
   ListMusic,
   MicVocal,
+  QrCode,
   Radio,
   RotateCcw,
   ShieldCheck,
@@ -18,6 +19,7 @@ import {
   Ticket,
   Upload,
   UserRound,
+  Users,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -49,8 +51,14 @@ type NavKey = keyof Copy["nav"];
 type SectionKey = keyof Copy["sections"];
 interface Item {
   href: string;
-  key: NavKey;
+  key?: NavKey;
+  label?: { ro: string; en: string };
   icon: LucideIcon;
+}
+
+function itemLabel(item: Item, t: Copy, lang: "ro" | "en"): string {
+  if (item.label) return item.label[lang];
+  return item.key ? t.nav[item.key] : "";
 }
 
 const InitialRoleCtx = createContext<Role>("fan");
@@ -65,10 +73,12 @@ const I = {
   artistStats: { href: "/artist/analytics", key: "radar", icon: BarChart3 },
   upload: { href: "/upload", key: "upload", icon: Upload },
   inbox: { href: "/dashboard", key: "dashboard", icon: Inbox },
+  artists: { href: "/dashboard/artists", label: { ro: "Artiști", en: "Artists" }, icon: Users },
   review: { href: "/dashboard/review", key: "review", icon: ShieldCheck },
   top: { href: "/dashboard/top", key: "top", icon: ChartNoAxesColumnIncreasing },
   dj: { href: "/dj", key: "dj", icon: SlidersVertical },
   stats: { href: "/radar", key: "radar", icon: Radio },
+  access: { href: "/dashboard/access", label: { ro: "Bilete & QR", en: "Tickets & QR" }, icon: QrCode },
 } satisfies Record<string, Item>;
 
 const FAN: Item[] = [I.vote, I.library, I.lineup, I.stage, I.pass];
@@ -78,16 +88,16 @@ const SECTIONS: Record<Role, { title?: SectionKey; items: Item[] }[]> = {
   fan: [{ items: FAN }],
   artist: [{ items: FAN }, { title: "studio", items: [I.profile, I.artistStats, I.upload] }],
   label: [
-    { title: "ar", items: [I.inbox, I.top] },
+    { title: "ar", items: [I.inbox, I.top, I.artists] },
     { title: "admin", items: [I.review] },
-    { title: "festival", items: [I.dj, I.stats] },
+    { title: "festival", items: [I.dj, I.stats, I.access] },
   ],
 };
 /** Phone tab bar: at most 5, the ones used most. */
 const TABS: Record<Role, Item[]> = {
   fan: FAN,
   artist: [I.vote, I.library, I.profile, I.artistStats, I.upload],
-  label: [I.inbox, I.review, I.top, I.dj, I.stats],
+  label: [I.inbox, I.top, I.artists, I.dj, I.stats],
 };
 
 const ROLE_ICON: Record<Role, LucideIcon> = { fan: Headphones, artist: MicVocal, label: Disc3 };
@@ -108,8 +118,12 @@ function activeHref(path: string, items: Item[], from?: string | null) {
   const best = hits.sort((a, b) => b.href.length - a.href.length)[0]?.href;
   if (best === "/artist" && (path === "/artist/analytics" || path.startsWith("/artist/analytics/"))) return undefined;
   if (best === "/dashboard" && path !== "/dashboard") {
+    if (path.startsWith("/dashboard/artists") || path.startsWith("/dashboard/access") || path.startsWith("/dashboard/review") || path.startsWith("/dashboard/top")) {
+      return undefined;
+    }
     if (from === "top" && items.some((n) => n.href === "/dashboard/top")) return "/dashboard/top";
     if (from === "review" && items.some((n) => n.href === "/dashboard/review")) return "/dashboard/review";
+    if (from === "artists" && items.some((n) => n.href === "/dashboard/artists")) return "/dashboard/artists";
   }
   return best;
 }
@@ -252,6 +266,7 @@ function MobileLangPill() {
 
 function Sidebar({ role, path, from, canSwitch }: { role: Role; path: string; from: string | null; canSwitch: boolean }) {
   const t = useCopy();
+  const { lang } = useAppState();
   const all = SECTIONS[role].flatMap((s) => s.items);
   const active = activeHref(path, all, from);
   const [desktop, setDesktop] = useState(false);
@@ -288,7 +303,7 @@ function Sidebar({ role, path, from, canSwitch }: { role: Role; path: string; fr
               return (
                 <Link key={n.href} href={n.href} className="nav-item" aria-current={active === n.href ? "page" : undefined}>
                   <Icon strokeWidth={2} />
-                  <span>{t.nav[n.key]}</span>
+                  <span>{itemLabel(n, t, lang)}</span>
                   {n.key === "review" && (pending.data ?? 0) > 0 && <span className="nav-badge num">{pending.data}</span>}
                   {n.href === "/radar" && <span className="nav-live" aria-hidden />}
                 </Link>
@@ -307,6 +322,7 @@ function Sidebar({ role, path, from, canSwitch }: { role: Role; path: string; fr
 
 function TabBar({ role, path, from }: { role: Role; path: string; from: string | null }) {
   const t = useCopy();
+  const { lang } = useAppState();
   const items = TABS[role];
   const active = activeHref(path, items, from);
   return (
@@ -316,7 +332,7 @@ function TabBar({ role, path, from }: { role: Role; path: string; from: string |
         return (
           <Link key={n.href} href={n.href} className="tab" aria-current={active === n.href ? "page" : undefined}>
             <Icon strokeWidth={2} />
-            <span>{t.nav[n.key]}</span>
+            <span>{itemLabel(n, t, lang)}</span>
           </Link>
         );
       })}

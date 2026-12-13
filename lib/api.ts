@@ -2,29 +2,215 @@
 // Typed client for the HACKSTAGE backend (app/api/*). Same-origin cookies carry every session.
 import type {
   ActiveBreakPollResponse,
+  ArtistNote,
+  ArtistRosterStatus,
   ArtistTrackDetail,
+  BreakPollPulse,
+  BreakPollView,
+  BreakQueueItemView,
+  CastBreakBallotResponse,
   CastBreakVoteResponse,
+  CatalogGap,
+  CatalogNeed,
+  CatalogNeedUpsertRequest,
   CloseBreakPollResponse,
   CreateBreakPollRequest,
+  CreateQrCodeRequest,
   DashboardMetricsResponse,
   DashboardTracksResponse,
   DemoTicketResponse,
   FeedNextResponse,
   ListenQualifyResponse,
+  QrCode,
+  QrTarget,
   ShortlistResponse,
+  StageSettingsPatchRequest,
+  StageSettingsView,
   SuggestBreakPollRequest,
   SuggestBreakPollResponse,
   TicketsImportResponse,
   TrackCompleteResponse,
   UgcExportResponse,
+  UpdateQrCodeRequest,
   UploadInitRequest,
   UploadInitResponse,
   VoteResponse,
   VoterSessionResponse,
-  BreakPollView,
-  CatalogGap,
 } from "@/shared/contracts";
-import type { Genre } from "@/shared/taxonomy";
+import type {
+  BreakPollMode,
+  BreakPollStatus,
+  BreakQueueItemSource,
+  BreakQueueItemStatus,
+  BreakReactionKind,
+  BreakScreenMode,
+  BreakStageName,
+  EnergyTemplate,
+  Genre,
+} from "@/shared/taxonomy";
+
+export type {
+  ArtistNote,
+  ArtistRosterStatus,
+  BreakPollMode,
+  BreakPollPulse,
+  BreakPollStatus,
+  BreakPollView,
+  BreakQueueItemSource,
+  BreakQueueItemStatus,
+  BreakQueueItemView,
+  BreakReactionKind,
+  BreakScreenMode,
+  CastBreakBallotResponse,
+  CatalogNeed,
+  CatalogNeedUpsertRequest,
+  CreateQrCodeRequest,
+  EnergyTemplate,
+  QrCode,
+  QrTarget,
+  StageSettingsPatchRequest,
+  StageSettingsView,
+  UpdateQrCodeRequest,
+};
+
+export interface QrCodeMetricItem {
+  id: string;
+  code: string;
+  label: string;
+  target: QrTarget;
+  stageName: BreakStageName | null;
+  active: boolean;
+  scans: number;
+  unique: number;
+  scansToday: number;
+  uniqueToday: number;
+  totalScans?: number;
+  createdAt?: string;
+}
+
+export interface QrMetricsSummary {
+  scansToday: number;
+  uniqueToday: number;
+  totalScans?: number;
+  uniqueTotal?: number;
+  per5min: number[];
+  byCode: QrCodeMetricItem[];
+  activeTickets?: number;
+  stagePollVotes?: number;
+}
+
+export interface DashboardMetricsWithQr extends DashboardMetricsResponse {
+  qr?: QrMetricsSummary;
+  activeTickets?: number;
+  stagePollVotes?: number;
+}
+
+export interface DashboardQrListResponse {
+  codes: QrCodeMetricItem[];
+  activeTickets: number;
+  scansToday: number;
+  uniqueToday: number;
+}
+
+export interface RosterBestTrack {
+  trackId: string;
+  title: string;
+  votes: number;
+  qualifiedListens: number;
+  wilsonScore: number;
+}
+
+export interface RosterArtistItem {
+  artistId: string;
+  stageName: string;
+  bio: string;
+  avatarUrl: string | null;
+  isSigned: boolean;
+  visibleToAr: boolean;
+  status: ArtistRosterStatus;
+  trackCount: number;
+  approvedCount: number;
+  followerCount: number;
+  bestTrack: RosterBestTrack | null;
+  topTrack: RosterBestTrack | null;
+  latestNote: ArtistNote | null;
+  notes: ArtistNote[];
+  updatedAt: string;
+}
+
+export type DjTimerAction = "add30" | "pause" | "resume" | "end" | "cancel";
+export type DjQueueAdvanceAction = "next" | "skip" | "backup" | "unlock";
+
+export interface DjOverviewActivePoll {
+  id: string;
+  status: BreakPollStatus;
+  mode: BreakPollMode;
+  picksMax: number;
+  breakMinutes: number;
+  paused: boolean;
+  remainingS: number;
+  remainingMs: number;
+  votesPerMin: number;
+  totalVotes: number;
+  nowPlaying: BreakQueueItemView | null;
+  pulse: BreakPollPulse;
+}
+
+export interface DjOverviewStage {
+  stageName: BreakStageName;
+  status: BreakPollStatus | "idle";
+  remainingS: number;
+  remainingMs: number;
+  paused: boolean;
+  totalVotes: number;
+  votesPerMin: number;
+  nowPlaying: BreakQueueItemView | null;
+  activePoll: DjOverviewActivePoll | null;
+  settings: StageSettingsView;
+}
+
+export interface DjOverviewResponse {
+  stages: DjOverviewStage[];
+  serverNow: string;
+}
+
+export interface DjHistoryPlayedTrack {
+  trackId: string;
+  title: string;
+  artistName: string;
+  durationS: number | null;
+  source: BreakQueueItemSource;
+  status: BreakQueueItemStatus;
+  startedAt: string | null;
+  endedAt: string | null;
+}
+
+export interface DjHistoryItem {
+  id: string;
+  stageName: BreakStageName;
+  question: string;
+  status: BreakPollStatus;
+  mode: BreakPollMode;
+  picksMax: number;
+  breakMinutes: number;
+  totalVotes: number;
+  startsAt: string;
+  endsAt: string;
+  closedAt: string | null;
+  relaunchedFrom: string | null;
+  winnerTrackId: string | null;
+  winner: {
+    trackId: string;
+    title: string;
+    artistName: string;
+  } | null;
+  playedTracks: DjHistoryPlayedTrack[];
+  tracksPlayed: DjHistoryPlayedTrack[];
+}
+
+export interface DjHistoryResponse {
+  items: DjHistoryItem[];
+}
 
 export class ApiError extends Error {
   constructor(
@@ -162,6 +348,8 @@ export const api = {
   shortlist: () => req<ShortlistResponse>("GET", "/api/shortlist"),
   activePoll: (stage: string) => req<ActiveBreakPollResponse>("GET", `/api/break-polls/active?stage=${encodeURIComponent(stage)}`),
   breakVote: (pollId: string, optionId: string) => req<CastBreakVoteResponse>("POST", `/api/break-polls/${pollId}/vote`, { optionId }),
+  castBallot: (pollId: string, optionIds: string[]) => req<CastBreakBallotResponse>("POST", `/api/break-polls/${pollId}/ballot`, { optionIds }),
+  castReaction: (pollId: string, kind: BreakReactionKind) => req<null>("POST", `/api/break-polls/${pollId}/react`, { kind }),
 
   // artist
   artistTracks: () => artist(() => req<{ tracks: ArtistTrackRow[] }>("GET", "/api/artist/tracks")),
@@ -178,17 +366,72 @@ export const api = {
   moderate: (id: string, moderation: "approved" | "rejected") =>
     label(() => req<unknown>("POST", `/api/dashboard/tracks/${id}/moderate`, { moderation })),
   override: (id: string, genre: Genre) => label(() => req<unknown>("POST", `/api/dashboard/tracks/${id}/override`, { genre })),
-  metrics: () => label(() => req<DashboardMetricsResponse>("GET", "/api/dashboard/metrics")),
+  metrics: () => label(() => req<DashboardMetricsWithQr>("GET", "/api/dashboard/metrics")),
   importTickets: (csvText: string) => label(() => req<TicketsImportResponse>("POST", "/api/dashboard/tickets/import", { csvText })),
+  deactivateTicket: (code: string) =>
+    label(() => req<{ ok: true; deactivated: true; activeTickets: number }>("POST", "/api/dashboard/tickets/deactivate", { code })),
   labelTrack: (id: string) => label(() => req<TrackDetail>("GET", `/api/tracks/${id}`)),
 
+  // label needs (server-persisted)
+  dashboardNeeds: () => label(() => req<{ needs: CatalogNeed[] }>("GET", "/api/dashboard/needs")),
+  upsertDashboardNeed: (need: CatalogNeedUpsertRequest | { needs: CatalogNeedUpsertRequest[] }) =>
+    label(() => req<{ ok: true; need?: CatalogNeed; needs: CatalogNeed[] }>("PUT", "/api/dashboard/needs", need)),
+  deleteDashboardNeed: (id: string) =>
+    label(() => req<{ ok: true; deleted?: boolean; needs: CatalogNeed[] }>("DELETE", `/api/dashboard/needs/${encodeURIComponent(id)}`)),
+
+  // label artist roster & notes
+  dashboardArtists: (status?: ArtistRosterStatus | "all") =>
+    label(() =>
+      req<{ artists: RosterArtistItem[] }>(
+        "GET",
+        `/api/dashboard/artists${status && status !== "all" ? `?status=${encodeURIComponent(status)}` : ""}`,
+      ),
+    ),
+  updateArtistRoster: (artistId: string, status: ArtistRosterStatus) =>
+    label(() =>
+      req<{ ok: true; artistId: string; status: ArtistRosterStatus; isSigned: boolean; updatedAt: string; updatedBy: string }>(
+        "PATCH",
+        `/api/dashboard/artists/${encodeURIComponent(artistId)}`,
+        { status },
+      ),
+    ),
+  addArtistNote: (artistId: string, body: string) =>
+    label(() => req<{ ok: true; note: ArtistNote }>("POST", `/api/dashboard/artists/${encodeURIComponent(artistId)}/notes`, { body })),
+
+  // label QR management
+  dashboardQrList: () => label(() => req<DashboardQrListResponse>("GET", "/api/dashboard/qr")),
+  createDashboardQr: (body: { code?: string; label: string; target: QrTarget; stageName?: BreakStageName | null }) =>
+    label(() => req<{ ok: true; qr: QrCodeMetricItem; code: QrCodeMetricItem }>("POST", "/api/dashboard/qr", body)),
+  updateDashboardQr: (id: string, patch: UpdateQrCodeRequest) =>
+    label(() => req<{ ok: true; qr: QrCodeMetricItem; code: QrCodeMetricItem }>("PATCH", `/api/dashboard/qr/${encodeURIComponent(id)}`, patch)),
+
   // dj / stage
-  suggestPoll: (body: SuggestBreakPollRequest) => label(() => req<SuggestBreakPollResponse>("POST", "/api/dj/break-polls/suggest", body)),
+  suggestPoll: (body: Omit<SuggestBreakPollRequest, "optionCount"> & { optionCount?: number }) =>
+    label(() => req<SuggestBreakPollResponse>("POST", "/api/dj/break-polls/suggest", body)),
   createPoll: (
     body: Partial<CreateBreakPollRequest> &
       Pick<CreateBreakPollRequest, "stageName" | "question" | "outgoingVibe" | "incomingVibe" | "options">,
   ) => label(() => req<BreakPollView>("POST", "/api/dj/break-polls", body)),
-  closePoll: (id: string) => label(() => req<CloseBreakPollResponse>("POST", `/api/dj/break-polls/${id}/close`)),
+  closePoll: (id: string, cancel?: boolean) =>
+    label(() => req<CloseBreakPollResponse>("POST", `/api/dj/break-polls/${id}/close`, cancel !== undefined ? { cancel } : {})),
+  djTimer: (pollId: string, action: DjTimerAction) =>
+    label(() => req<BreakPollView>("POST", `/api/dj/break-polls/${pollId}/timer`, { action })),
+  djReorderQueue: (pollId: string, order: string[]) =>
+    label(() => req<BreakPollView>("PUT", `/api/dj/break-polls/${pollId}/queue`, { order })),
+  djAdvanceQueue: (pollId: string, action: DjQueueAdvanceAction) =>
+    label(() => req<BreakPollView>("POST", `/api/dj/break-polls/${pollId}/queue/advance`, { action })),
+  djRelaunch: (pollId: string) => label(() => req<BreakPollView>("POST", `/api/dj/break-polls/${pollId}/relaunch`)),
+  djOverview: () => label(() => req<DjOverviewResponse>("GET", "/api/dj/overview")),
+  djHistory: (stage?: BreakStageName, limit?: number) =>
+    label(() => {
+      const qs = new URLSearchParams();
+      if (stage) qs.set("stage", stage);
+      if (limit !== undefined) qs.set("limit", String(limit));
+      const suffix = qs.toString();
+      return req<DjHistoryResponse>("GET", `/api/dj/history${suffix ? `?${suffix}` : ""}`);
+    }),
+  djUpdateStage: (stageName: BreakStageName, patch: StageSettingsPatchRequest) =>
+    label(() => req<StageSettingsView>("PATCH", `/api/dj/stages/${encodeURIComponent(stageName)}`, patch)),
   demoTicket: () => label(() => req<DemoTicketResponse>("GET", "/api/dj/demo-ticket")),
   claimToken: () => label(() => req<{ token: string }>("GET", "/api/dj/claim-token")),
 };

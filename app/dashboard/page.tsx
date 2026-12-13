@@ -1,14 +1,15 @@
 "use client";
 // Label inbox on the real triage engine: clickable catalog needs, source filter, search,
 // latest vs score, and clean anti-bias Discovery injection (never for pending/flagged tracks).
-import { AlertCircle, Download, Ellipsis, Eye, EyeOff, Inbox, Plus, Search, Star, Trash2, Upload, X } from "lucide-react";
+import { AlertCircle, Download, Ellipsis, Eye, EyeOff, Inbox, Plus, QrCode, Search, Star, Trash2, X } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Cover } from "@/components/Cover";
 import { PauseGlyph, PlayGlyph } from "@/components/Icons";
 import { PageHead } from "@/components/Shell";
 import { Empty, Menu, ScoreRing, Segmented, Sheet, toast } from "@/components/ui";
-import { api, downloadCsv } from "@/lib/api";
+import { api, downloadCsv, type CatalogNeed, type CatalogNeedUpsertRequest } from "@/lib/api";
 import type { Copy, Lang } from "@/lib/copy";
 import { L } from "@/lib/labels";
 import { engine, usePlayer } from "@/lib/player";
@@ -20,8 +21,45 @@ import { GENRES, type Genre, type SourceKind, type VocalType } from "@/shared/ta
 
 type Sort = "latest" | "score";
 type Filter = "all" | SourceKind;
-type TrackWithCover = DashboardTrackItem & { coverUrl?: string | null };
+type TrackWithCover = DashboardTrackItem & {
+  coverUrl?: string | null;
+  triage?: (NonNullable<DashboardTrackItem["triage"]> & { matchedCatalogGapIds?: string[] }) | null;
+};
 const DAY = 86_400_000;
+
+function needToGap(n: CatalogNeed): CatalogGap {
+  return {
+    id: n.id,
+    label: n.label,
+    description: n.description ?? "",
+    genres: n.genres,
+    languages: n.languages,
+    vocals: n.vocals,
+    moods: n.moods,
+    priority: n.urgent ? "high" : "medium",
+    active: !n.hidden,
+  };
+}
+
+function gapToUpsert(g: CatalogGap, sortOrder = 0): CatalogNeedUpsertRequest {
+  return {
+    id: g.id,
+    label: g.label,
+    ...(g.description ? { description: g.description } : {}),
+    genres: g.genres,
+    languages: g.languages,
+    vocals: g.vocals,
+    moods: g.moods,
+    urgent: g.priority === "high",
+    hidden: !g.active,
+    sortOrder,
+  };
+}
+
+function matchesGap(x: TrackWithCover, g: CatalogGap): boolean {
+  if (x.triage?.matchedCatalogGapIds?.includes(g.id)) return true;
+  return Boolean(x.triage?.matchedCatalogGaps.includes(g.label));
+}
 
 function gapLine(g: CatalogGap, t: Copy, lang: Lang) {
   const parts = [
@@ -67,12 +105,19 @@ export default function InboxPage() {
   const [search, setSearch] = useState("");
   const [activeGapId, setActiveGapId] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
-  const fileRef = useRef<HTMLInputElement>(null);
+  const [serverNeeds, setServerNeeds] = useState<CatalogNeed[] | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
+  const needsQ = useApi("label:needs", api.dashboardNeeds, { refreshMs: 20000 });
+  useEffect(() => {
+    if (needsQ.data) setServerNeeds(needsQ.data.needs);
+  }, [needsQ.data]);
+
+  const gaps = useMemo(() => (serverNeeds ? serverNeeds.map(needToGap) : s.gaps), [serverNeeds, s.gaps]);
+
   const body = useMemo(
-    () => ({ mode: "triaged" as const, sourceKind: filter, catalogGaps: s.gaps, antiBiasSeed: s.antiBiasSeed, enableAntiBias: sort === "score" }),
-    [filter, s.gaps, s.antiBiasSeed, sort],
+    () => ({ mode: "triaged" as const, sourceKind: filter, catalogGaps: gaps, antiBiasSeed: s.antiBiasSeed, enableAntiBias: sort === "score" }),
+    [filter, gaps, s.antiBiasSeed, sort],
   );
   const q = useApi(`label:tracks:${JSON.stringify(body)}`, () => api.dashboardTracks(body), { refreshMs: 10000 });
   const [last, setLast] = useState<TrackWithCover[]>([]);
@@ -80,10 +125,50 @@ export default function InboxPage() {
     if (q.data) setLast(q.data.tracks as TrackWithCover[]);
   }, [q.data]);
 
-  const activeGap = useMemo(() => s.gaps.find((g) => g.id === activeGapId) ?? null, [s.gaps, activeGapId]);
+  const activeGap = useMemo(() => gaps.find((g) => g.id === activeGapId) ?? null, [gaps, activeGapId]);
   useEffect(() => {
     if (activeGapId && !activeGap) setActiveGapId(null);
   }, [activeGapId, activeGap]);
+
+  const persistNeed = async (next: CatalogGap, sortOrder: number) => {
+    actions.setGap(next.id, next);
+    setServerNeeds((cur) => {
+      if (!cur) return cur;
+      const mapped: CatalogNeed = {
+        id: next.id,
+        label: next.label,
+        description: next.description || undefined,
+        genres: next.genres,
+        languages: next.languages,
+        vocals: next.vocals,
+        moods: next.moods,
+        urgent: next.priority === "high",
+        hidden: !next.active,
+        sortOrder,
+      };
+      return cur.some((n) => n.id === next.id) ? cur.map((n) => (n.id === next.id ? mapped : n)) : [...cur, mapped];
+    });
+    try {
+      const res = await api.upsertDashboardNeed(gapToUpsert(next, sortOrder));
+      setServerNeeds(res.needs);
+    } catch {
+      toast(t.common.error, "err");
+      void needsQ.reload();
+    }
+  };
+
+  const deleteNeed = async (id: string) => {
+    actions.removeGap(id);
+    setServerNeeds((cur) => (cur ? cur.filter((n) => n.id !== id) : cur));
+    if (activeGapId === id) setActiveGapId(null);
+    try {
+      const res = await api.deleteDashboardNeed(id);
+      setServerNeeds(res.needs);
+    } catch {
+      toast(t.common.error, "err");
+      void needsQ.reload();
+    }
+  };
 
   const rows = useMemo(() => {
     const clean = last.filter((x) => x.moderation !== "rejected");
@@ -112,7 +197,7 @@ export default function InboxPage() {
     }
 
     if (activeGap) {
-      ordered = ordered.filter((x) => x.triage?.matchedCatalogGaps.includes(activeGap.label));
+      ordered = ordered.filter((x) => matchesGap(x, activeGap));
     }
 
     const needle = search.trim().toLowerCase();
@@ -128,9 +213,9 @@ export default function InboxPage() {
 
   useFlip(listRef, rows.map((r) => r.trackId).join(","));
 
-  const toggleStar = (g: CatalogGap) => {
+  const toggleStar = (g: CatalogGap, idx: number) => {
     const nextPrio = g.active && g.priority === "high" ? "medium" : "high";
-    actions.setGap(g.id, { active: true, priority: nextPrio });
+    void persistNeed({ ...g, active: true, priority: nextPrio }, idx);
   };
 
   const subtitle =
@@ -165,17 +250,10 @@ export default function InboxPage() {
                   <Download />
                   {t.label.exportCsv}
                 </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    fileRef.current?.click();
-                    close();
-                  }}
-                >
-                  <Upload />
-                  {t.label.importTickets}
-                </button>
+                <Link href="/dashboard/access" role="menuitem" onClick={close}>
+                  <QrCode />
+                  {s.lang === "ro" ? "Bilete & QR" : "Tickets & QR"}
+                </Link>
               </>
             )}
           </Menu>
@@ -185,31 +263,13 @@ export default function InboxPage() {
         {subtitle}
       </p>
 
-      <input
-        ref={fileRef}
-        type="file"
-        accept=".csv,.txt,text/csv,text/plain"
-        hidden
-        onChange={async (e) => {
-          const f = e.target.files?.[0];
-          e.target.value = "";
-          if (!f) return;
-          try {
-            const r = await api.importTickets(await f.text());
-            toast(`${new Intl.NumberFormat(s.lang === "ro" ? "ro-RO" : "en-US").format(r.imported)} ${t.label.imported}`);
-          } catch {
-            toast(t.common.error, "err");
-          }
-        }}
-      />
-
       <section>
         <div className="section-head">
           <h2 className="title-2">{t.label.gaps}</h2>
         </div>
         <div className="shelf">
-          {s.gaps.map((g) => {
-            const covering = last.filter((x) => x.moderation !== "rejected" && x.triage?.matchedCatalogGaps.includes(g.label));
+          {gaps.map((g, idx) => {
+            const covering = last.filter((x) => x.moderation !== "rejected" && matchesGap(x, g));
             const selected = activeGapId === g.id;
             const urgent = g.active && g.priority === "high";
             return (
@@ -224,13 +284,13 @@ export default function InboxPage() {
                   ...(selected ? { boxShadow: "0 0 0 2px var(--pink), inset 0 0 0 1px var(--pink)" } : undefined),
                 }}
                 onClick={() => {
-                  if (!g.active) actions.setGap(g.id, { active: true });
+                  if (!g.active) void persistNeed({ ...g, active: true }, idx);
                   setActiveGapId((cur) => (cur === g.id ? null : g.id));
                 }}
                 onKeyDown={(e) => {
                   if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
                     e.preventDefault();
-                    if (!g.active) actions.setGap(g.id, { active: true });
+                    if (!g.active) void persistNeed({ ...g, active: true }, idx);
                     setActiveGapId((cur) => (cur === g.id ? null : g.id));
                   }
                 }}
@@ -260,7 +320,7 @@ export default function InboxPage() {
                             type="button"
                             role="menuitem"
                             onClick={() => {
-                              actions.setGap(g.id, { active: !g.active });
+                              void persistNeed({ ...g, active: !g.active }, idx);
                               if (g.active && activeGapId === g.id) setActiveGapId(null);
                               close();
                             }}
@@ -272,8 +332,7 @@ export default function InboxPage() {
                             type="button"
                             role="menuitem"
                             onClick={() => {
-                              actions.removeGap(g.id);
-                              if (activeGapId === g.id) setActiveGapId(null);
+                              void deleteNeed(g.id);
                               close();
                             }}
                           >
@@ -301,7 +360,7 @@ export default function InboxPage() {
                     style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
                     onClick={(e) => {
                       e.stopPropagation();
-                      toggleStar(g);
+                      toggleStar(g, idx);
                     }}
                     onKeyDown={(e) => e.stopPropagation()}
                     aria-label={`${g.label}: ${urgent ? t.priority.high : t.priority.medium}`}
@@ -319,6 +378,11 @@ export default function InboxPage() {
             {t.label.addGap}
           </button>
         </div>
+        <p className="subhead" style={{ fontSize: 13, marginTop: 8 }}>
+          {s.lang === "ro"
+            ? "Piesele care acoperă o nevoie urcă în listă. Cele urgente urcă mai mult."
+            : "Songs matching a need move up the list. Urgent ones move up more."}
+        </p>
       </section>
 
       <div className="toolbar">
@@ -484,7 +548,14 @@ export default function InboxPage() {
         </div>
       )}
 
-      <AddGapSheet open={addOpen} onClose={() => setAddOpen(false)} />
+      <AddGapSheet
+        open={addOpen}
+        onClose={() => setAddOpen(false)}
+        onAdd={async (g) => {
+          actions.addGap(g);
+          await persistNeed(g, gaps.length);
+        }}
+      />
     </div>
   );
 }
@@ -499,7 +570,15 @@ function Eq() {
   );
 }
 
-function AddGapSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+function AddGapSheet({
+  open,
+  onClose,
+  onAdd,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onAdd: (g: CatalogGap) => Promise<void>;
+}) {
   const t = useCopy();
   const { lang } = useAppState();
   const [name, setName] = useState("");
@@ -536,7 +615,7 @@ function AddGapSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
               .replace(/[^a-z0-9]+/g, "-")
               .replace(/^-|-$/g, "")
               .slice(0, 40) || "gap";
-          actions.addGap({
+          const nextGap: CatalogGap = {
             id: `gap-${slug}-${Date.now().toString(36)}`.slice(0, 64),
             label: name.trim(),
             description: "",
@@ -546,7 +625,8 @@ function AddGapSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
             moods: [],
             priority: prio,
             active: true,
-          });
+          };
+          void onAdd(nextGap);
           resetForm();
           onClose();
         }}
