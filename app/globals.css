@@ -662,6 +662,32 @@ p {
   }
 }
 
+@media (max-width: 640px) {
+  .page-head {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+  .page-head > div:first-child {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .page-head h1,
+  .page-head .large-title {
+    font-size: 28px;
+    line-height: 34px;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+  }
+  .page-head .actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-left: auto;
+  }
+}
+
 /* Role switch (segmented) */
 .seg {
   position: relative;
@@ -1233,7 +1259,7 @@ textarea.field {
   position: fixed;
   inset: 0;
   z-index: 65;
-  background: rgba(0, 0, 0, 0.5);
+  background: rgba(0, 0, 0, 0.72);
   display: grid;
   place-items: center;
   padding: 20px;
@@ -1248,13 +1274,18 @@ textarea.field {
   overflow: auto;
   border-radius: 26px;
   padding: 22px;
+  background: rgba(18, 18, 22, 0.97);
+  -webkit-backdrop-filter: blur(28px);
+  backdrop-filter: blur(28px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
   animation: sheetIn 0.42s var(--spring) both;
 }
-.sheet::before {
-  background: rgba(28, 28, 30, 0.86);
-  -webkit-backdrop-filter: saturate(1.8) blur(40px);
-  backdrop-filter: saturate(1.8) blur(40px);
-  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5);
+.sheet::before,
+.sheet.glass-thick::before {
+  background: rgba(18, 18, 22, 0.97);
+  -webkit-backdrop-filter: blur(28px);
+  backdrop-filter: blur(28px);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
 }
 .closing .sheet {
   animation: sheetOut 0.2s var(--ease) both;
@@ -1298,15 +1329,21 @@ textarea.field {
   min-width: 200px;
   padding: 6px;
   border-radius: 14px;
+  background: rgba(20, 20, 25, 0.98);
+  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: blur(24px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
   animation: menuIn 0.22s var(--spring) both;
   transform-origin: top right;
 }
-.menu::before {
-  background: rgba(36, 36, 38, 0.82);
-  -webkit-backdrop-filter: saturate(1.8) blur(30px);
-  backdrop-filter: saturate(1.8) blur(30px);
-  box-shadow: 0 16px 50px rgba(0, 0, 0, 0.45);
+.menu::before,
+.menu.glass-thick::before {
+  background: rgba(20, 20, 25, 0.98);
+  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: blur(24px);
+  box-shadow: 0 16px 50px rgba(0, 0, 0, 0.55);
 }
+.menu a,
 .menu button {
   width: 100%;
   display: flex;
@@ -1317,13 +1354,17 @@ textarea.field {
   border-radius: 8px;
   font-size: 14px;
   text-align: left;
+  white-space: nowrap;
 }
+.menu a:hover,
 .menu button:hover {
   background: rgba(255, 255, 255, 0.1);
 }
+.menu a svg,
 .menu button svg {
   width: 16px;
   height: 16px;
+  flex: none;
   color: var(--label-2);
 }
 .menu hr {
@@ -1346,6 +1387,12 @@ textarea.field {
   pointer-events: none;
   max-width: calc(100vw - 24px);
 }
+@media (min-width: 900px) {
+  .toasts {
+    left: calc(50% + var(--sidebar, 260px) / 2);
+    max-width: calc(100vw - var(--sidebar, 260px) - 32px);
+  }
+}
 @media (max-width: 899px) {
   .toasts {
     top: calc(62px + env(safe-area-inset-top, 0px));
@@ -1363,6 +1410,9 @@ textarea.field {
   max-width: calc(100vw - 24px);
   animation: toastIn 0.45s var(--spring) both;
 }
+.toast.glass::before {
+  background: rgba(22, 22, 26, 0.94);
+}
 .toast.out {
   animation: toastOut 0.3s var(--ease) both;
 }
@@ -1374,6 +1424,9 @@ textarea.field {
 }
 .toast.toast-err svg {
   color: var(--red);
+}
+.toast.toast-info svg {
+  color: var(--label-2);
 }
 
 .empty {

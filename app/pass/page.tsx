@@ -111,7 +111,7 @@ function Pass() {
               <Mark size={26} />
               {APP_NAME}
             </span>
-            <span className="eyebrow">{t.fan.lineupEyebrow}</span>
+            <span className="eyebrow">{s.lang === "en" ? "SUMMER \u201926" : "VARA \u201926"}</span>
           </div>
           <div className="eyebrow" style={{ marginTop: 34 }}>
             {t.roles.fan}

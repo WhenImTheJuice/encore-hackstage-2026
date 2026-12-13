@@ -29,7 +29,7 @@ const T = {
     } as Record<ArtistRosterStatus, string>,
     statusSaved: "Stare actualizată",
     noteAdded: "Notiță salvată",
-    likedOf: (v: number, q: number) => `Le-a plăcut: ${v} din ${q}`,
+    likedOf: (v: number, q: number) => (q > 0 ? `Le-a plăcut: ${v} din ${q}` : "Fără ascultări încă"),
     noTracks: "Nicio piesă încă",
     noNotes: "Fără notițe",
     tracksTitle: "Piese",
@@ -63,7 +63,7 @@ const T = {
     } as Record<ArtistRosterStatus, string>,
     statusSaved: "Status updated",
     noteAdded: "Note saved",
-    likedOf: (v: number, q: number) => `Liked: ${v} of ${q}`,
+    likedOf: (v: number, q: number) => (q > 0 ? `Liked: ${v} of ${q}` : "No listens yet"),
     noTracks: "No songs yet",
     noNotes: "No notes",
     tracksTitle: "Songs",
@@ -237,7 +237,7 @@ export default function LabelArtistsPage() {
           ))}
         </div>
 
-        <div style={{ position: "relative", minWidth: 220 }}>
+        <div style={{ position: "relative", flex: "1 1 260px", minWidth: 250, maxWidth: 360 }}>
           <Search
             size={14}
             strokeWidth={2.4}
@@ -257,7 +257,7 @@ export default function LabelArtistsPage() {
             onChange={(e) => setSearch(e.target.value)}
             placeholder={t.searchPh}
             aria-label={t.searchPh}
-            style={{ height: 34, paddingLeft: 34, paddingRight: 12, fontSize: 13 }}
+            style={{ width: "100%", height: 34, paddingLeft: 34, paddingRight: 12, fontSize: 13 }}
           />
         </div>
       </div>

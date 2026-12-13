@@ -69,6 +69,16 @@ const POLL_CLOSED_MESSAGE = 'Sondajul de pauză s-a încheiat deja.';
 const POLL_PAUSED_MESSAGE = 'Sondajul de pauză este pus pe pauză.';
 const REACTION_COOLDOWN_SECONDS = 20;
 
+/** Strips internal "(fictiv)" marker from default sponsor labels before storing or returning. */
+function sanitizeSponsorLabel(raw: string | null | undefined): string | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw
+    .replace(/\s*\(fictiv\)/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned.length >= 2 ? cleaned : null;
+}
+
 const POLL_SELECT_COLUMNS = `
   id, stage_name, question, outgoing_vibe, incoming_vibe, sponsor_label,
   ai_generated_rationale, ai_provider, status, duration_s,
@@ -702,7 +712,7 @@ async function buildBreakPollView(
     question: poll.question,
     outgoingVibe: poll.outgoing_vibe,
     incomingVibe: poll.incoming_vibe,
-    sponsorLabel: poll.sponsor_label ?? stageSettings?.sponsor_label ?? null,
+    sponsorLabel: sanitizeSponsorLabel(poll.sponsor_label ?? stageSettings?.sponsor_label ?? null),
     sponsorOn: Boolean(stageSettings?.sponsor_on ?? false),
     aiGeneratedRationale: Boolean(poll.ai_generated_rationale),
     aiProvider: poll.ai_provider,
@@ -1253,7 +1263,7 @@ export async function createBreakPoll(
           input.question,
           input.outgoingVibe,
           input.incomingVibe,
-          input.sponsorLabel ?? null,
+          sanitizeSponsorLabel(input.sponsorLabel ?? null),
           input.aiGeneratedRationale,
           input.aiProvider,
           durationS,
@@ -2195,7 +2205,7 @@ export async function relaunchPoll(pollId: string, actor: string): Promise<Break
       mode: source.mode ?? 'single',
       picksMax: Number(source.picks_max ?? 1),
       energyTemplate: source.energy_template ?? null,
-      sponsorLabel: source.sponsor_label ?? null,
+      sponsorLabel: sanitizeSponsorLabel(source.sponsor_label ?? null),
       aiGeneratedRationale: Boolean(source.ai_generated_rationale),
       aiProvider: source.ai_provider,
       relaunchedFrom: source.id,
@@ -2215,7 +2225,7 @@ export async function getStageSettings(stageName: BreakStageName): Promise<Stage
   return StageSettingsViewSchema.parse({
     stageName,
     backupTrackId: row?.backup_track_id ?? null,
-    sponsorLabel: row?.sponsor_label ?? null,
+    sponsorLabel: sanitizeSponsorLabel(row?.sponsor_label ?? null),
     sponsorOn: Boolean(row?.sponsor_on ?? false),
     screenMode: row?.screen_mode ?? 'auto',
     updatedAt: row?.updated_at ? toIso(row.updated_at) : new Date().toISOString(),
@@ -2249,8 +2259,9 @@ export async function updateStageSettings(
     const existing = await fetchStageSettingsRow(stageName, client);
     const nextBackupTrackId =
       patch.backupTrackId !== undefined ? patch.backupTrackId : (existing?.backup_track_id ?? null);
-    const nextSponsorLabel =
-      patch.sponsorLabel !== undefined ? patch.sponsorLabel : (existing?.sponsor_label ?? null);
+    const nextSponsorLabel = sanitizeSponsorLabel(
+      patch.sponsorLabel !== undefined ? patch.sponsorLabel : (existing?.sponsor_label ?? null),
+    );
     const nextSponsorOn =
       patch.sponsorOn !== undefined ? patch.sponsorOn : Boolean(existing?.sponsor_on ?? false);
     const nextScreenMode: BreakScreenMode =
@@ -2293,7 +2304,7 @@ export async function updateStageSettings(
   return StageSettingsViewSchema.parse({
     stageName: updated.stage_name,
     backupTrackId: updated.backup_track_id ?? null,
-    sponsorLabel: updated.sponsor_label ?? null,
+    sponsorLabel: sanitizeSponsorLabel(updated.sponsor_label ?? null),
     sponsorOn: Boolean(updated.sponsor_on),
     screenMode: updated.screen_mode,
     updatedAt: toIso(updated.updated_at),
@@ -2351,7 +2362,7 @@ export async function getDjOverview(): Promise<DjOverviewResponse> {
     const settings = StageSettingsViewSchema.parse({
       stageName,
       backupTrackId: row?.backup_track_id ?? null,
-      sponsorLabel: row?.sponsor_label ?? null,
+      sponsorLabel: sanitizeSponsorLabel(row?.sponsor_label ?? null),
       sponsorOn: Boolean(row?.sponsor_on ?? false),
       screenMode: row?.screen_mode ?? 'auto',
       updatedAt: row?.updated_at ? toIso(row.updated_at) : nowIso,
@@ -2906,14 +2917,17 @@ export async function getBreakTakeoverMetrics(): Promise<BreakTakeoverMetrics> {
 /* -------------------------------------------------------------------------- */
 
 /**
- * Deterministically picks the first active seeded demo ticket code in
- * `HACKSTAGE-2026-0001..0050` whose salted SHA-256 hash exists in `ticket_codes`.
+ * Deterministically picks the first active seeded demo ticket code
+ * (preferring `ENCORE-2026-0001..0050`, falling back to legacy `HACKSTAGE-2026-0001..0050`)
+ * whose salted SHA-256 hash exists in `ticket_codes`.
  */
 export async function pickSeededDemoTicketCode(): Promise<DemoTicketResponse> {
   const candidates: Array<{ code: string; hash: string }> = [];
-  for (let i = 1; i <= DEMO_TICKET_COUNT; i += 1) {
-    const code = `HACKSTAGE-2026-${String(i).padStart(4, '0')}`;
-    candidates.push({ code, hash: hashTicketCode(code) });
+  for (const prefix of ['ENCORE-2026', 'HACKSTAGE-2026'] as const) {
+    for (let i = 1; i <= DEMO_TICKET_COUNT; i += 1) {
+      const code = `${prefix}-${String(i).padStart(4, '0')}`;
+      candidates.push({ code, hash: hashTicketCode(code) });
+    }
   }
 
   const { rows } = await query<{ code_hash: string }>(
@@ -2930,7 +2944,7 @@ export async function pickSeededDemoTicketCode(): Promise<DemoTicketResponse> {
     throw new ServiceError(
       404,
       'not_found',
-      'Nu există coduri de bilet demo active în baza de date. Importă un CSV cu bilete din Dashboard A&R.',
+      'Nu există coduri de bilet demo active în baza de date. Importă un CSV cu bilete din Dashboard Label.',
     );
   }
 

@@ -1,5 +1,5 @@
 import { body, handle } from '@/server/encore/http';
-import { addArtistNote } from '@/server/encore/roster';
+import { addArtistNote, normalizeLabelActor } from '@/server/encore/roster';
 import { enforceRateLimit, jsonOk, requireDashboard } from '@/server/voting/http';
 import { CreateArtistNoteRequestSchema } from '@/shared/contracts';
 
@@ -19,7 +19,7 @@ export async function POST(
 
     const { id } = await ctx.params;
     const data = await body(req, CreateArtistNoteRequestSchema);
-    const note = await addArtistNote(id, data.body, gate.auth.actor);
+    const note = await addArtistNote(id, data.body, normalizeLabelActor(gate.auth.actor));
     return jsonOk({ ok: true, note }, { status: 201 });
   });
 }

@@ -316,12 +316,32 @@ interface ArtistNoteSqlRow {
   created_at: Date;
 }
 
+const GENERIC_LABEL_ACTORS = new Set([
+  '',
+  'demo-ar',
+  'ar-demo',
+  'demo ar',
+  'demo a&r',
+  'dashboard',
+  'label',
+]);
+
+/** Normalizes generic/internal demo dashboard actor labels to clean Romanian UI copy. */
+export function normalizeLabelActor(actor: string | null | undefined): string {
+  const trimmed = (actor ?? '').trim();
+  const key = trimmed.toLowerCase().replace(/\s+/g, ' ');
+  if (GENERIC_LABEL_ACTORS.has(key)) {
+    return 'Echipa Label';
+  }
+  return trimmed;
+}
+
 function rowToArtistNote(row: ArtistNoteSqlRow): ArtistNote {
   return ArtistNoteSchema.parse({
     id: Number(row.id),
     artistId: row.artist_id,
     body: row.body,
-    author: row.author,
+    author: normalizeLabelActor(row.author),
     createdAt: row.created_at.toISOString(),
   });
 }
@@ -555,6 +575,8 @@ export async function addArtistNote(
     throw new HttpError(400, 'Notița trebuie să aibă între 1 și 1000 de caractere.');
   }
 
+  const normalizedAuthor = normalizeLabelActor(actor);
+
   const row = await withTransaction(async (client) => {
     const exists = await client.query<{ id: string }>(
       'SELECT id FROM artists WHERE id = $1',
@@ -568,14 +590,14 @@ export async function addArtistNote(
       `INSERT INTO artist_notes (artist_id, body, author)
        VALUES ($1, $2, $3)
        RETURNING id, artist_id, body, author, created_at`,
-      [artistId, trimmed, actor],
+      [artistId, trimmed, normalizedAuthor],
     );
     const saved = ins.rows[0];
     if (!saved) throw new Error('artist_notes insert returned no row');
 
     await appendAuditLog(
       {
-        actor,
+        actor: normalizedAuthor,
         action: 'artist_roster.note_added',
         targetType: 'artist',
         targetId: artistId,

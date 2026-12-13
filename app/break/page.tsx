@@ -48,6 +48,10 @@ function formatMs(ms: number) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
+function localizeVibe(vibe: string, lang: "ro" | "en") {
+  return lang === "en" ? vibe.replace(/\bEnergie\s+(\d\s*\/\s*5)/gi, "Energy $1") : vibe;
+}
+
 export default function BreakPage() {
   return (
     <Suspense>
@@ -383,7 +387,7 @@ function Break() {
               </div>
               <h2 className="poll-q">{shown.question}</h2>
               <p className="subhead" style={{ marginTop: 8 }}>
-                {`${shown.outgoingVibe} → ${shown.incomingVibe}`}
+                {`${localizeVibe(shown.outgoingVibe, s.lang)} → ${localizeVibe(shown.incomingVibe, s.lang)}`}
               </p>
               {poll && isPlaylistMode && !viewer?.hasVoted && (
                 <p className="footnote" style={{ marginTop: 8 }}>

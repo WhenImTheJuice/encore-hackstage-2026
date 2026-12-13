@@ -73,6 +73,7 @@ const T = {
     splitTitle: "Din sală vs. Cu bilet",
     room: "Din sală",
     ticket: "Cu bilet verificat",
+    demo: "Ascultări demo",
     noAudience: "Încă nu există ascultări înregistrate.",
     moodsTitle: "Ce stări prind cel mai bine",
     noMoods: "Datele apar după ce piesele tale primesc primele voturi.",
@@ -121,6 +122,7 @@ const T = {
     splitTitle: "Live room vs. Ticket",
     room: "Live room",
     ticket: "Verified ticket",
+    demo: "Demo listens",
     noAudience: "No listens recorded yet.",
     moodsTitle: "Moods that land best",
     noMoods: "This fills in once your songs get their first votes.",
@@ -244,8 +246,16 @@ export default function ArtistAnalyticsPage() {
   const peakDrop = activeRetention?.peakDropSecond ?? null;
 
   const splitTotal = audience.liveRoomCount + audience.ticketCount;
-  const roomPct = splitTotal > 0 ? Math.round((audience.liveRoomCount / splitTotal) * 100) : 0;
-  const ticketPct = splitTotal > 0 ? 100 - roomPct : 0;
+  const demoCount = Math.max(0, kpis.totalListens - splitTotal);
+  const audienceTotal = splitTotal + demoCount;
+  const roomPct = audienceTotal > 0 ? Math.round((audience.liveRoomCount / audienceTotal) * 100) : 0;
+  const ticketPct =
+    audienceTotal > 0
+      ? demoCount === 0
+        ? 100 - roomPct
+        : Math.round((audience.ticketCount / audienceTotal) * 100)
+      : 0;
+  const demoPct = audienceTotal > 0 && demoCount > 0 ? Math.max(0, 100 - roomPct - ticketPct) : 0;
 
   return (
     <div className="page analytics-page">
@@ -256,7 +266,12 @@ export default function ArtistAnalyticsPage() {
             <Link href="/artist" className="btn btn-gray btn-sm">
               {t.studio}
             </Link>
-            <Link href="/upload" className="btn btn-primary btn-sm">
+            <Link
+              href="/upload"
+              className="btn btn-primary btn-sm"
+              aria-label={copy.nav.upload}
+              title={copy.nav.upload}
+            >
               <Upload size={15} strokeWidth={2.4} />
               <span className="btn-label">{copy.artist.upload}</span>
             </Link>
@@ -464,15 +479,32 @@ export default function ArtistAnalyticsPage() {
               <span>{t.splitTitle}</span>
               <Ticket size={15} strokeWidth={2.2} />
             </div>
-            {splitTotal === 0 ? (
+            {audienceTotal === 0 ? (
               <p className="subhead" style={{ marginTop: 12 }}>
                 {t.noAudience}
               </p>
             ) : (
               <>
-                <div className="split-bar" role="img" aria-label={`${t.room} ${roomPct}%, ${t.ticket} ${ticketPct}%`}>
-                  <span className="split-room" style={{ width: `${roomPct}%` }} />
-                  <span className="split-ticket" style={{ width: `${ticketPct}%` }} />
+                <div
+                  className="split-bar"
+                  role="img"
+                  aria-label={
+                    demoCount > 0
+                      ? `${t.room} ${roomPct}%, ${t.ticket} ${ticketPct}%, ${t.demo} ${demoPct}%`
+                      : `${t.room} ${roomPct}%, ${t.ticket} ${ticketPct}%`
+                  }
+                >
+                  {roomPct > 0 && <span className="split-room" style={{ width: `${roomPct}%` }} />}
+                  {ticketPct > 0 && <span className="split-ticket" style={{ width: `${ticketPct}%` }} />}
+                  {demoPct > 0 && (
+                    <span
+                      style={{
+                        width: `${demoPct}%`,
+                        background: "rgba(255, 255, 255, 0.28)",
+                        borderRadius: roomPct === 0 && ticketPct === 0 ? 999 : "0 999px 999px 0",
+                      }}
+                    />
+                  )}
                 </div>
                 <div className="split-legend">
                   <div>
@@ -487,6 +519,14 @@ export default function ArtistAnalyticsPage() {
                     <b className="num">{`${ticketPct}%`}</b>
                     <small className="num">{nf(audience.ticketCount, lang)}</small>
                   </div>
+                  {demoCount > 0 && (
+                    <div>
+                      <span className="split-dot" style={{ background: "rgba(255, 255, 255, 0.38)" }} />
+                      <span>{t.demo}</span>
+                      <b className="num">{`${demoPct}%`}</b>
+                      <small className="num">{nf(demoCount, lang)}</small>
+                    </div>
+                  )}
                 </div>
               </>
             )}

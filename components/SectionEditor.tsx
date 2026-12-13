@@ -38,11 +38,13 @@ const T = {
     versions: "Versiuni",
     startHandle: "Începutul bucății",
     endHandle: "Finalul bucății",
+    startShort: "Început",
+    endShort: "Final",
     stepBack: "Înapoi cu 0,1 s",
     stepFwd: "Înainte cu 0,1 s",
     stepLabel: "0,1 s",
     hookOverlap: "Cele 15 secunde pentru fani se mută automat.",
-    cutTooShort: "După tăiere trebuie să rămână cel puțin 15 s.",
+    cutTooShort: (minS: number) => `După tăiere trebuie să rămână cel puțin ${minS} s. Scurtează selecția.`,
     listenSeg: "Ascultă bucata",
     stop: "Oprește",
     cutBtn: "Taie bucata",
@@ -81,11 +83,13 @@ const T = {
     versions: "Versions",
     startHandle: "Section start",
     endHandle: "Section end",
+    startShort: "Start",
+    endShort: "End",
     stepBack: "Back 0.1 s",
     stepFwd: "Forward 0.1 s",
     stepLabel: "0.1 s",
     hookOverlap: "The 15-second fan snippet shifts automatically.",
-    cutTooShort: "At least 15 s must remain after cutting.",
+    cutTooShort: (minS: number) => `At least ${minS} s must remain after cutting. Shorten the selection.`,
     listenSeg: "Listen to section",
     stop: "Stop",
     cutBtn: "Cut section",
@@ -182,19 +186,39 @@ export function SectionEditor({ detail, onChange }: { detail: TrackDetail; onCha
     };
   }, [track.audioUrl, cacheKey]);
 
-  const defaultStart = useMemo(() => (duration > 4 ? r1(Math.min(duration * 0.25, Math.max(0, duration - 4))) : 0), [duration]);
-  const defaultEnd = useMemo(() => (duration > 4 ? r1(Math.min(duration, defaultStart + Math.min(8, duration * 0.25))) : r1(duration)), [duration, defaultStart]);
+  const minRemain = duration >= HOOK + 1 ? HOOK : 5;
+  const { defaultStart, defaultEnd } = useMemo(() => {
+    if (duration <= MIN_SEG) return { defaultStart: 0, defaultEnd: r1(duration) };
+    if (duration < HOOK + 1) {
+      const avail = Math.max(MIN_SEG, r1(duration - 5.3));
+      const len = clamp(r1(Math.min(3, avail * 0.7)), MIN_SEG, Math.max(MIN_SEG, r1(duration - 0.2)));
+      const s = r1(Math.min(2, Math.max(0, (duration - len) * 0.25)));
+      return { defaultStart: s, defaultEnd: r1(Math.min(duration, s + len)) };
+    }
+    // Always leave comfortably >= 15s after cutting (accounting for crossfade margin).
+    const maxSafeCut = Math.max(MIN_SEG, r1(duration - HOOK - 0.5));
+    const desiredLen = duration <= 26 ? Math.min(3, maxSafeCut) : Math.min(8, Math.min(duration * 0.2, maxSafeCut));
+    const len = r1(Math.max(MIN_SEG, desiredLen));
+    const s =
+      duration <= 26
+        ? r1(Math.min(2, Math.max(0, duration - len - 0.5)))
+        : r1(Math.min(duration * 0.25, Math.max(0, duration - len)));
+    return { defaultStart: s, defaultEnd: r1(Math.min(duration, s + len)) };
+  }, [duration]);
 
   const [startS, setStartS] = useState(defaultStart);
   const [endS, setEndS] = useState(defaultEnd);
   const prevTrackId = useRef(track.id);
+  const prevDurRef = useRef(duration);
 
   useEffect(() => {
-    if (prevTrackId.current !== track.id) {
+    if (prevTrackId.current !== track.id || (prevDurRef.current <= 0 && duration > 0)) {
       prevTrackId.current = track.id;
+      prevDurRef.current = duration;
       setStartS(defaultStart);
       setEndS(defaultEnd);
     } else if (duration > 0) {
+      prevDurRef.current = duration;
       setStartS((s) => clamp(r1(s), 0, Math.max(0, r1(duration - MIN_SEG))));
       setEndS((e) => clamp(r1(e), Math.min(duration, MIN_SEG), r1(duration)));
     }
@@ -203,7 +227,9 @@ export function SectionEditor({ detail, onChange }: { detail: TrackDetail; onCha
   const safeStart = clamp(startS, 0, Math.max(0, r1(duration - MIN_SEG)));
   const safeEnd = clamp(Math.max(safeStart + MIN_SEG, endS), Math.min(duration, MIN_SEG), r1(duration));
   const segLen = Math.max(0, r1(safeEnd - safeStart));
-  const canCut = duration > HOOK + MIN_SEG && duration - segLen >= HOOK;
+  // Account for 0.12s crossfade overlap so cutting never slips below the server minimum.
+  const remainAfterCut = r1(duration - segLen - 0.15);
+  const canCut = duration > minRemain + MIN_SEG && segLen >= MIN_SEG && remainAfterCut >= minRemain;
   const overlapsHook = safeStart < track.hookEndS && safeEnd > track.hookStartS;
 
   // Waveform pointer dragging (new sweep or left/right handle).
@@ -510,7 +536,7 @@ export function SectionEditor({ detail, onChange }: { detail: TrackDetail; onCha
           </button>
         </div>
 
-        {/* Interactive RMS Waveform */}
+        {/* Interactive RMS Waveform (responsive SVG bars — crisp at 320px to 2560px) */}
         <div
           ref={waveRef}
           className="wave-canvas"
@@ -520,11 +546,8 @@ export function SectionEditor({ detail, onChange }: { detail: TrackDetail; onCha
           onPointerCancel={endDrag}
           style={{
             position: "relative",
-            height: 86,
-            display: "flex",
-            alignItems: "center",
-            gap: 2,
-            padding: "10px 4px",
+            height: 88,
+            padding: "10px 0",
             borderRadius: 14,
             background: "rgba(255, 255, 255, 0.04)",
             boxShadow: "inset 0 0 0 0.5px var(--edge)",
@@ -534,24 +557,34 @@ export function SectionEditor({ detail, onChange }: { detail: TrackDetail; onCha
             overflow: "hidden",
           }}
         >
-          {peaks.map((amp, i) => {
-            const barSec = duration > 0 ? ((i + 0.5) / peaks.length) * duration : 0;
-            const inside = barSec >= safeStart && barSec <= safeEnd;
-            return (
-              <span
-                key={i}
-                aria-hidden
-                style={{
-                  flex: 1,
-                  height: `${Math.round(amp * 100)}%`,
-                  borderRadius: 999,
-                  background: inside ? "var(--pink)" : "rgba(255, 255, 255, 0.24)",
-                  transition: "background-color 90ms linear",
-                  pointerEvents: "none",
-                }}
-              />
-            );
-          })}
+          <svg
+            viewBox="0 0 1000 100"
+            preserveAspectRatio="none"
+            className="wave-svg"
+            aria-hidden
+            style={{ width: "100%", height: "100%", display: "block", pointerEvents: "none" }}
+          >
+            {peaks.map((amp, i) => {
+              const barSec = duration > 0 ? ((i + 0.5) / peaks.length) * duration : 0;
+              const inside = barSec >= safeStart && barSec <= safeEnd;
+              const step = 1000 / peaks.length;
+              const barW = Math.max(2, step * 0.62);
+              const h = Math.max(10, Math.round(clamp(amp, 0.08, 1) * 92));
+              const x = i * step + (step - barW) / 2;
+              const y = (100 - h) / 2;
+              return (
+                <rect
+                  key={i}
+                  x={x}
+                  y={y}
+                  width={barW}
+                  height={h}
+                  rx={barW / 2}
+                  fill={inside ? "var(--pink)" : "rgba(255, 255, 255, 0.28)"}
+                />
+              );
+            })}
+          </svg>
 
           {/* Subtle green bar marking the 15 s fan snippet */}
           {duration > 0 && (
@@ -668,69 +701,103 @@ export function SectionEditor({ detail, onChange }: { detail: TrackDetail; onCha
           )}
         </div>
 
-        {/* Precision 0,1 s Nudges + Live Readout */}
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
-          <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-            <button
-              type="button"
-              className="icon-btn"
-              style={{ width: 32, height: 32 }}
-              aria-label={`${t.startHandle}: ${t.stepBack}`}
-              onClick={() => nudgeStart(-0.1)}
-              disabled={safeStart <= 0}
-            >
-              <ChevronLeft size={15} strokeWidth={2.4} />
-            </button>
-            <span className="footnote num" style={{ minWidth: 34, textAlign: "center" }}>
-              {t.stepLabel}
-            </span>
-            <button
-              type="button"
-              className="icon-btn"
-              style={{ width: 32, height: 32 }}
-              aria-label={`${t.startHandle}: ${t.stepFwd}`}
-              onClick={() => nudgeStart(0.1)}
-              disabled={safeStart >= safeEnd - MIN_SEG}
-            >
-              <ChevronRight size={15} strokeWidth={2.4} />
-            </button>
-          </div>
-
+        {/* Live Range Readout + Labeled Precision 0,1 s Nudges (2-column Start / End) */}
+        <div style={{ display: "grid", gap: 10 }}>
           <div className="headline num" style={{ fontSize: 15, textAlign: "center" }}>
             {`${fmtTime(safeStart, lang)} – ${fmtTime(safeEnd, lang)} · ${fmtDur(segLen, lang)}`}
           </div>
 
-          <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-            <button
-              type="button"
-              className="icon-btn"
-              style={{ width: 32, height: 32 }}
-              aria-label={`${t.endHandle}: ${t.stepBack}`}
-              onClick={() => nudgeEnd(-0.1)}
-              disabled={safeEnd <= safeStart + MIN_SEG}
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 6,
+                padding: "6px 10px",
+                borderRadius: 12,
+                background: "rgba(255, 255, 255, 0.035)",
+                boxShadow: "inset 0 0 0 0.5px var(--edge)",
+              }}
             >
-              <ChevronLeft size={15} strokeWidth={2.4} />
-            </button>
-            <span className="footnote num" style={{ minWidth: 34, textAlign: "center" }}>
-              {t.stepLabel}
-            </span>
-            <button
-              type="button"
-              className="icon-btn"
-              style={{ width: 32, height: 32 }}
-              aria-label={`${t.endHandle}: ${t.stepFwd}`}
-              onClick={() => nudgeEnd(0.1)}
-              disabled={safeEnd >= r1(duration)}
+              <span className="footnote" style={{ fontWeight: 600, color: "var(--label-2)" }}>
+                {t.startShort}
+              </span>
+              <div style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  style={{ width: 32, height: 32 }}
+                  aria-label={`${t.startHandle}: ${t.stepBack}`}
+                  onClick={() => nudgeStart(-0.1)}
+                  disabled={safeStart <= 0}
+                >
+                  <ChevronLeft size={15} strokeWidth={2.4} />
+                </button>
+                <span className="footnote num" style={{ minWidth: 32, textAlign: "center" }}>
+                  {t.stepLabel}
+                </span>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  style={{ width: 32, height: 32 }}
+                  aria-label={`${t.startHandle}: ${t.stepFwd}`}
+                  onClick={() => nudgeStart(0.1)}
+                  disabled={safeStart >= safeEnd - MIN_SEG}
+                >
+                  <ChevronRight size={15} strokeWidth={2.4} />
+                </button>
+              </div>
+            </div>
+
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 6,
+                padding: "6px 10px",
+                borderRadius: 12,
+                background: "rgba(255, 255, 255, 0.035)",
+                boxShadow: "inset 0 0 0 0.5px var(--edge)",
+              }}
             >
-              <ChevronRight size={15} strokeWidth={2.4} />
-            </button>
+              <span className="footnote" style={{ fontWeight: 600, color: "var(--label-2)" }}>
+                {t.endShort}
+              </span>
+              <div style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  style={{ width: 32, height: 32 }}
+                  aria-label={`${t.endHandle}: ${t.stepBack}`}
+                  onClick={() => nudgeEnd(-0.1)}
+                  disabled={safeEnd <= safeStart + MIN_SEG}
+                >
+                  <ChevronLeft size={15} strokeWidth={2.4} />
+                </button>
+                <span className="footnote num" style={{ minWidth: 32, textAlign: "center" }}>
+                  {t.stepLabel}
+                </span>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  style={{ width: 32, height: 32 }}
+                  aria-label={`${t.endHandle}: ${t.stepFwd}`}
+                  onClick={() => nudgeEnd(0.1)}
+                  disabled={safeEnd >= r1(duration)}
+                >
+                  <ChevronRight size={15} strokeWidth={2.4} />
+                </button>
+              </div>
+            </div>
           </div>
         </div>
 
         {overlapsHook && <p className="footnote">{t.hookOverlap}</p>}
         {!canCut && duration > 0 && (
-          <p className="footnote" style={{ color: "var(--label-2)" }}>
-            {t.cutTooShort}
+          <p className="footnote" style={{ color: "var(--gold)" }}>
+            {t.cutTooShort(minRemain)}
           </p>
         )}
 
@@ -799,7 +866,7 @@ export function SectionEditor({ detail, onChange }: { detail: TrackDetail; onCha
           </div>
         ) : (
           <div className="form">
-            <div className="ab-switch" style={{ display: "grid", gap: 12 }}>
+            <div style={{ display: "grid", gap: 12 }}>
               <Segmented<"before" | "after">
                 value={abSide}
                 onChange={(next) => {
@@ -813,7 +880,17 @@ export function SectionEditor({ detail, onChange }: { detail: TrackDetail; onCha
                 ]}
               />
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                <button type="button" className="btn btn-white" style={{ flex: 1 }} onClick={toggleAbPlay}>
+                <button
+                  type="button"
+                  className="btn btn-gray"
+                  style={{
+                    flex: 1,
+                    background: "rgba(255, 255, 255, 0.14)",
+                    color: "#ffffff",
+                    boxShadow: "inset 0 0 0 1px rgba(255, 255, 255, 0.18)",
+                  }}
+                  onClick={toggleAbPlay}
+                >
                   {abPlaying ? <Pause size={15} strokeWidth={2.4} /> : <Play size={15} strokeWidth={2.4} />}
                   {abPlaying ? t.stop : t.listenJoin}
                 </button>

@@ -94,9 +94,9 @@ const I = {
 const FAN: Item[] = [I.vote, I.search, I.library, I.lineup, I.stage, I.fanProfile];
 
 /** Sidebar groups (Apple Music style section headers). An artist is also a listener. */
-const SECTIONS: Record<Role, { title?: SectionKey; items: Item[] }[]> = {
+const SECTIONS: Record<Role, { title?: SectionKey; label?: { ro: string; en: string }; items: Item[] }[]> = {
   fan: [{ items: FAN }],
-  artist: [{ items: FAN }, { title: "studio", items: [I.profile, I.artistStats, I.upload] }],
+  artist: [{ items: FAN }, { label: { ro: "Artist", en: "Artist" }, items: [I.profile, I.artistStats, I.upload] }],
   label: [
     { title: "ar", items: [I.inbox, I.top, I.artists] },
     { title: "admin", items: [I.review] },
@@ -137,6 +137,7 @@ function activeHref(path: string, items: Item[], from?: string | null) {
     if (from === "top" && items.some((n) => n.href === "/dashboard/top")) return "/dashboard/top";
     if (from === "review" && items.some((n) => n.href === "/dashboard/review")) return "/dashboard/review";
     if (from === "artists" && items.some((n) => n.href === "/dashboard/artists")) return "/dashboard/artists";
+    if (from === "radar" && items.some((n) => n.href === "/radar")) return "/radar";
   }
   return best;
 }
@@ -308,22 +309,25 @@ function Sidebar({ role, path, from, canSwitch }: { role: Role; path: string; fr
         <span className="brand-word">{APP_NAME}</span>
       </Link>
       <nav className="nav" aria-label={t.roles[role]}>
-        {SECTIONS[role].map((sec, i) => (
-          <div key={i} className="nav-sec">
-            {sec.title && <div className="nav-title">{t.sections[sec.title]}</div>}
-            {sec.items.map((n) => {
-              const Icon = n.icon;
-              return (
-                <Link key={n.href} href={n.href} className="nav-item" aria-current={active === n.href ? "page" : undefined}>
-                  <Icon strokeWidth={2} />
-                  <span>{itemLabel(n, t, lang)}</span>
-                  {n.key === "review" && (pending.data ?? 0) > 0 && <span className="nav-badge num">{pending.data}</span>}
-                  {n.href === "/radar" && <span className="nav-live" aria-hidden />}
-                </Link>
-              );
-            })}
-          </div>
-        ))}
+        {SECTIONS[role].map((sec, i) => {
+          const secTitle = sec.label ? sec.label[lang] : sec.title ? t.sections[sec.title] : null;
+          return (
+            <div key={i} className="nav-sec">
+              {secTitle && <div className="nav-title">{secTitle}</div>}
+              {sec.items.map((n) => {
+                const Icon = n.icon;
+                return (
+                  <Link key={n.href} href={n.href} className="nav-item" aria-current={active === n.href ? "page" : undefined}>
+                    <Icon strokeWidth={2} />
+                    <span>{itemLabel(n, t, lang)}</span>
+                    {n.key === "review" && (pending.data ?? 0) > 0 && <span className="nav-badge num">{pending.data}</span>}
+                    {n.href === "/radar" && <span className="nav-live" aria-hidden />}
+                  </Link>
+                );
+              })}
+            </div>
+          );
+        })}
       </nav>
       <div className="side-foot">
         {canSwitch ? <RoleDot role={role} /> : <span />}

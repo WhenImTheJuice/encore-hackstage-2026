@@ -238,15 +238,17 @@ export function HistoryDrawer({
                     {busyId === item.id ? <span className="spin" /> : <RotateCcw size={14} strokeWidth={2.4} />}
                     <span>{ro ? "Pornește din nou" : "Run again"}</span>
                   </button>
-                  <button
-                    type="button"
-                    className="btn btn-gray btn-sm"
-                    disabled={csvId !== null}
-                    onClick={() => void downloadSetlist(item.id)}
-                  >
-                    {csvId === item.id ? <span className="spin" /> : <Download size={14} strokeWidth={2.4} />}
-                    <span>{ro ? "Descarcă setlist" : "Download setlist"}</span>
-                  </button>
+                  {item.status !== "cancelled" && (
+                    <button
+                      type="button"
+                      className="btn btn-gray btn-sm"
+                      disabled={csvId !== null}
+                      onClick={() => void downloadSetlist(item.id)}
+                    >
+                      {csvId === item.id ? <span className="spin" /> : <Download size={14} strokeWidth={2.4} />}
+                      <span>{ro ? "Descarcă setlist" : "Download setlist"}</span>
+                    </button>
+                  )}
                 </div>
               </div>
             );

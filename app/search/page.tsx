@@ -311,7 +311,8 @@ function SearchView() {
         />
         <input
           ref={inputRef}
-          type="search"
+          type="text"
+          inputMode="search"
           className="field"
           style={{ height: 48, paddingLeft: 44, paddingRight: 52, borderRadius: 16, fontSize: 16 }}
           value={q}

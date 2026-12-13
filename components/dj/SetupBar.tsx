@@ -211,14 +211,13 @@ export function SetupBar({
     );
   };
 
+  const currentSwapTrackId = pickerMode?.kind === "swap" ? options[pickerMode.index]?.trackId ?? null : null;
+
   const usedIds = useMemo(() => {
     const set = new Set(options.map((o) => o.trackId));
-    if (pickerMode?.kind === "swap") {
-      const current = options[pickerMode.index];
-      if (current) set.delete(current.trackId);
-    }
+    if (currentSwapTrackId) set.delete(currentSwapTrackId);
     return set;
-  }, [options, pickerMode]);
+  }, [options, currentSwapTrackId]);
 
   const filteredCatalog = useMemo(() => {
     if (!catalog) return [];
@@ -658,7 +657,9 @@ export function SetupBar({
           ) : (
             <div className="song-list" style={{ maxHeight: "56vh", overflowY: "auto" }}>
               {filteredCatalog.map((tr) => {
+                const isCurrent = currentSwapTrackId === tr.trackId;
                 const already = usedIds.has(tr.trackId);
+                const disabledPick = isCurrent || already;
                 const key = `dj-setup:${tr.trackId}`;
                 const isPlaying = p.key === key && p.playing;
                 const isLoading = cueLoadingId === tr.trackId;
@@ -702,11 +703,13 @@ export function SetupBar({
                     </div>
                     <button
                       type="button"
-                      className={`btn btn-sm ${already ? "btn-gray" : "btn-primary"}`}
-                      disabled={already}
+                      className={`btn btn-sm ${disabledPick ? "btn-gray" : "btn-primary"}`}
+                      disabled={disabledPick}
                       onClick={() => pickTrack(tr)}
                     >
-                      {already ? (
+                      {isCurrent ? (
+                        <span>{ro ? "Actuală" : "Current"}</span>
+                      ) : already ? (
                         <>
                           <Check size={14} strokeWidth={2.5} />
                           <span>{ro ? "În listă" : "Added"}</span>

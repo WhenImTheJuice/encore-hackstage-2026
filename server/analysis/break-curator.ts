@@ -57,6 +57,7 @@ export interface SuggestBreakPollInput {
   outgoingVibe: BreakVibeInput;
   incomingVibe: BreakVibeInput;
   optionCount?: number;
+  mode?: 'single' | 'playlist';
   energyTemplate?: EnergyTemplate | null;
   /** Optional explicit track IDs to exclude (e.g. played on this stage in the last 60 min). */
   excludeTrackIds?: readonly string[];
@@ -295,8 +296,19 @@ function buildDeterministicQuestion(
   stageName: BreakStageName,
   outgoingVibe: BreakVibeInput,
   incomingVibe: BreakVibeInput,
+  optionCount = 4,
+  mode?: 'single' | 'playlist',
 ): string {
   const stage = BREAK_STAGE_LABELS[stageName];
+  if (mode === 'playlist' || optionCount >= 5) {
+    if (incomingVibe.energy > outgoingVibe.energy) {
+      return `Ce piese vrei să auzi în pauză pe ${stage} spre ${GENRE_LABELS[incomingVibe.genre]}?`;
+    }
+    if (incomingVibe.energy < outgoingVibe.energy) {
+      return `Ce piese vrei să auzi în pauză pe ${stage} pentru trecerea spre ${GENRE_LABELS[incomingVibe.genre]}?`;
+    }
+    return `Ce piese vrei să auzi în pauză pe ${stage}?`;
+  }
   if (incomingVibe.energy > outgoingVibe.energy) {
     return `Ce aprinde ${stage} înainte de urcarea spre ${GENRE_LABELS[incomingVibe.genre]}?`;
   }
@@ -432,7 +444,13 @@ function buildDeterministicResponse(
   }
 
   return SuggestBreakPollResponseSchema.parse({
-    question: buildDeterministicQuestion(input.stageName, input.outgoingVibe, input.incomingVibe),
+    question: buildDeterministicQuestion(
+      input.stageName,
+      input.outgoingVibe,
+      input.incomingVibe,
+      targetCount,
+      input.mode,
+    ),
     outgoingVibeLabel: formatVibeLabel(input.outgoingVibe),
     incomingVibeLabel: formatVibeLabel(input.incomingVibe),
     provider: 'mock',
@@ -505,11 +523,17 @@ async function curateWithGemini(
       ? '- EXACT 1 opțiune trebuie să aibă isWildcard=true și să fie aleasă din candidații cu isUnsigned=true (Wildcard Emergent).'
       : '- Poți marca cel mult 1 opțiune cu isWildcard=true din candidații cu isUnsigned=true (0-1 Wildcard pentru 2 opțiuni).';
 
+  const isMultiPick = input.mode === 'playlist' || targetCount >= 5;
+  const questionStyleRule = isMultiPick
+    ? '- Formulează `question` natural la plural pentru un playlist de pauză (ex. "Ce piese vrei să auzi în pauză..."), nu la singular.'
+    : '- Scrie `question` natural și energic în limba română (10-120 caractere).';
+
   const systemPrompt = [
     'Ești AI Bridge Curator pentru pauzele dintre seturile live ale unui festival.',
     `Scop: selectează EXACT ${targetCount} piese distincte din lista de candidați care fac tranziția optimă între vibe-ul anterior și cel următor.`,
     'REGULI OBLIGATORII:',
     wildcardRule,
+    questionStyleRule,
     '- Scrie `question` (10-120 caractere) și fiecare `aiTransitionNote` (1 propoziție, 15-200 caractere) exclusiv în limba română, energic și clar.',
     '- NU menționa NICIODATĂ nume de artiști reali, trupe reale, festivaluri reale sau branduri comerciale (art. 9.1).',
     '- Folosește EXCLUSIV trackId-uri existente din lista primită.',

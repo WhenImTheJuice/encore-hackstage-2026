@@ -68,6 +68,89 @@ const ARTIST_FOLLOW_COUNTS: readonly [stageName: string, count: number][] = [
   ['Vasile Cadru', 1],
 ];
 
+/** Clean fictional social links per seeded artist (100% Art. 9.1 compliant, zero real people/brands). */
+const SEED_ARTIST_SOCIAL_LINKS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  'Sora Nocturnă': {
+    instagram: 'https://instagram.com/sora.nocturna.music',
+    spotify: 'https://open.spotify.com/artist/soranocturna-demo',
+    youtube: 'https://youtube.com/@soranocturnamusic',
+  },
+  'Kardo 04': {
+    instagram: 'https://instagram.com/kardo04.beats',
+    soundcloud: 'https://soundcloud.com/kardo04-beats',
+    youtube: 'https://youtube.com/@kardo04beats',
+  },
+  'Nordul Gri': {
+    instagram: 'https://instagram.com/nordul.gri.audio',
+    soundcloud: 'https://soundcloud.com/nordulgri-audio',
+  },
+  'Vasile Cadru': {
+    instagram: 'https://instagram.com/vasile.cadru.beats',
+    spotify: 'https://open.spotify.com/artist/vasilecadru-demo',
+    soundcloud: 'https://soundcloud.com/vasilecadru',
+  },
+  'Daria Prisma': {
+    instagram: 'https://instagram.com/daria.prisma.music',
+    spotify: 'https://open.spotify.com/artist/dariaprisma-demo',
+    youtube: 'https://youtube.com/@dariaprismamusic',
+    tiktok: 'https://tiktok.com/@daria.prisma.music',
+  },
+  'Linia de Nord': {
+    instagram: 'https://instagram.com/liniadenord.music',
+    spotify: 'https://open.spotify.com/artist/liniadenord-demo',
+    youtube: 'https://youtube.com/@liniadenordmusic',
+  },
+  'Marea Electrică': {
+    instagram: 'https://instagram.com/marea.electrica.live',
+    spotify: 'https://open.spotify.com/artist/marea-electrica-demo',
+    soundcloud: 'https://soundcloud.com/marea-electrica-live',
+  },
+  'Stator IX': {
+    instagram: 'https://instagram.com/stator.ix.live',
+    soundcloud: 'https://soundcloud.com/stator-ix-live',
+    youtube: 'https://youtube.com/@statorixlive',
+  },
+  'Ritm de Cartier': {
+    instagram: 'https://instagram.com/ritmdecartier.music',
+    tiktok: 'https://tiktok.com/@ritmdecartier.music',
+    youtube: 'https://youtube.com/@ritmdecartiermusic',
+  },
+  'Zori de Plai': {
+    instagram: 'https://instagram.com/zorideplai.music',
+    spotify: 'https://open.spotify.com/artist/zorideplai-demo',
+    youtube: 'https://youtube.com/@zorideplaimusic',
+  },
+  'Voltaj Brut': {
+    instagram: 'https://instagram.com/voltajbrut.audio',
+    youtube: 'https://youtube.com/@voltajbrutaudio',
+    soundcloud: 'https://soundcloud.com/voltajbrut-audio',
+  },
+  'Helios Modul': {
+    instagram: 'https://instagram.com/helios.modul.synth',
+    spotify: 'https://open.spotify.com/artist/heliosmodul-demo',
+    soundcloud: 'https://soundcloud.com/helios-modul',
+  },
+  'Orizont Difuz': {
+    instagram: 'https://instagram.com/orizont.difuz.ambient',
+    soundcloud: 'https://soundcloud.com/orizont-difuz',
+  },
+  'Mina Velur': {
+    instagram: 'https://instagram.com/mina.velur.music',
+    spotify: 'https://open.spotify.com/artist/minavelur-demo',
+    tiktok: 'https://tiktok.com/@mina.velur.music',
+  },
+  'Ecou de Seară': {
+    instagram: 'https://instagram.com/ecoudeseara.music',
+    spotify: 'https://open.spotify.com/artist/ecoudeseara-demo',
+    youtube: 'https://youtube.com/@ecoudesearamusic',
+  },
+  'Puls Rapid': {
+    instagram: 'https://instagram.com/pulsrapid.dnb',
+    soundcloud: 'https://soundcloud.com/pulsrapid-dnb',
+    youtube: 'https://youtube.com/@pulsrapiddnb',
+  },
+};
+
 export const SEED_SHOW_COUNT = SHOWS.length;
 export const SEED_QR_CODES_COUNT = DEFAULT_QR_ZONES.length;
 export const SEED_ARTIST_FOLLOWS_COUNT = ARTIST_FOLLOW_COUNTS.reduce((sum, [, c]) => sum + c, 0);
@@ -192,6 +275,40 @@ async function seedArtistFollows(client: Queryable): Promise<number> {
   return inserted;
 }
 
+async function columnExists(
+  client: Queryable,
+  tableName: string,
+  columnName: string,
+): Promise<boolean> {
+  const res = await client.query<{ exists: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1
+         FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = $1
+          AND column_name = $2
+     ) AS exists`,
+    [tableName, columnName],
+  );
+  return Boolean(res.rows[0]?.exists);
+}
+
+async function seedArtistSocialLinks(client: Queryable): Promise<number> {
+  if (!(await columnExists(client, 'artists', 'social_links'))) return 0;
+  let updated = 0;
+  for (const [stageName, links] of Object.entries(SEED_ARTIST_SOCIAL_LINKS)) {
+    const res = await client.query(
+      `UPDATE artists
+          SET social_links = $2::jsonb
+        WHERE is_seed = true
+          AND stage_name = $1`,
+      [stageName, JSON.stringify(links)],
+    );
+    updated += res.rowCount ?? 0;
+  }
+  return updated;
+}
+
 export async function seedEncoreShows(client: Queryable): Promise<number> {
   let showsInserted = 0;
   for (const [artist, daysAhead, city, venue, ticket] of SHOWS) {
@@ -205,6 +322,7 @@ export async function seedEncoreShows(client: Queryable): Promise<number> {
     showsInserted += r.rowCount ?? 0;
   }
 
+  await seedArtistSocialLinks(client);
   await seedCatalogNeeds(client);
   await seedQrCodesAndScans(client);
   await seedArtistFollows(client);

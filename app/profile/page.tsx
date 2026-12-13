@@ -435,8 +435,9 @@ export default function ProfilePage() {
                 </button>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 6 }}>
-                <span className="footnote num">#{data.shortId}</span>
-                <span className="footnote">·</span>
+                <span className="chip num" style={{ height: 22, fontSize: 12 }}>
+                  #{data.shortId}
+                </span>
                 <span className="footnote">{t.anonNote}</span>
               </div>
             </div>

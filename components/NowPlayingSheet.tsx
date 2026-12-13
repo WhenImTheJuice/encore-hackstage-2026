@@ -11,8 +11,9 @@ import {
   VolumeX,
 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { enc, FOLLOW_EVENT } from "@/lib/encore";
 import {
   cycleRepeat,
   playNext,
@@ -72,6 +73,24 @@ export function NowPlayingSheet({ open, onClose }: { open: boolean; onClose: () 
   const t = T[lang];
 
   const [tab, setTab] = useState<"now" | "queue">("now");
+  const [followedIds, setFollowedIds] = useState<Set<string>>(() => new Set());
+
+  const refreshFollowing = useCallback(() => {
+    void enc
+      .fanProfile()
+      .then((res) => {
+        const list = Array.isArray(res?.following) ? res.following : [];
+        setFollowedIds(new Set(list.map((a) => a.id)));
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    refreshFollowing();
+    window.addEventListener(FOLLOW_EVENT, refreshFollowing);
+    return () => window.removeEventListener(FOLLOW_EVENT, refreshFollowing);
+  }, [open, refreshFollowing]);
 
   useEffect(() => {
     if (!open) return;
@@ -191,7 +210,21 @@ export function NowPlayingSheet({ open, onClose }: { open: boolean; onClose: () 
                 ))}
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-              {artistId && <FollowButton artistId={artistId} compact />}
+              {artistId && (
+                <FollowButton
+                  artistId={artistId}
+                  initialFollowing={followedIds.has(artistId)}
+                  compact
+                  onChange={(following) => {
+                    setFollowedIds((prev) => {
+                      const next = new Set(prev);
+                      if (following) next.add(artistId);
+                      else next.delete(artistId);
+                      return next;
+                    });
+                  }}
+                />
+              )}
               {ref && <AddToPlaylist item={ref} up />}
             </div>
           </div>

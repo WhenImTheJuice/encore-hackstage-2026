@@ -84,6 +84,7 @@ export default function ReviewPage() {
                   <button
                     type="button"
                     className={`play-circle ${on ? "on" : ""}`}
+                    style={{ opacity: 1 }}
                     disabled={!x.audioUrl}
                     aria-label={on && p.playing ? t.common.pause : t.common.play}
                     onClick={() =>
@@ -114,9 +115,14 @@ export default function ReviewPage() {
                     ))}
                     {x.analysis?.confidence === "low" && <span className="chip chip-gold">{t.flags.unsure}</span>}
                     {(flags.length > 0 || x.analysis?.confidence === "low") && (
-                      <span className="ai-pill">
-                        {lang === "ro" ? `Semnalat automat · ${t.common.aiLabel}` : `Auto-flagged · ${t.common.aiLabel}`}
-                      </span>
+                      <>
+                        <span className="chip chip-gold">
+                          {lang === "ro" ? "Verificare necesară" : "Needs review"}
+                        </span>
+                        <span className="dim" style={{ fontSize: 11, alignSelf: "center" }}>
+                          {lang === "ro" ? "Analiză automată AI" : "Automated AI check"}
+                        </span>
+                      </>
                     )}
                   </div>
                 </div>

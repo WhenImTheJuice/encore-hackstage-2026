@@ -8,7 +8,7 @@
  *   (vocal = 'instrumental', language = 'instrumental', transcript_excerpt = null)
  *   and exact 3 studio Auto-Mentorship Notes each focused on real audible synthesis/mix properties
  * - 24 seeded blind-feed voters + 120 listens + ~74 qualified votes marked data_origin = 'seed'
- * - 50 salted SHA-256 hashed ticket codes (HACKSTAGE-2026-0001 .. HACKSTAGE-2026-0050)
+ * - 100 salted SHA-256 hashed ticket codes (ENCORE-2026-0001..0050 + HACKSTAGE-2026-0001..0050)
  * - 1 realistic closed historical Break Takeover poll on 'Scena Principala' (created_by = 'seed-dj')
  *   with 4 approved seed tracks, 22 verified ticket votes, and an unsigned Wildcard winner
  *
@@ -31,7 +31,6 @@ import { AnalysisOutputSchema, type AnalysisOutput } from '../shared/contracts';
 import { seedEncoreShows } from './seed-encore';
 import {
   BREAK_STAGE_NAMES,
-  DEFAULT_BREAK_SPONSOR_LABEL,
   type BreakStageName,
   type ConfidenceLevel,
   type ContentFlag,
@@ -693,7 +692,7 @@ export const SEED_TRACKS: readonly SeedTrackSpec[] = [
       'Pulsație gravă rotundă în banda 45-110 Hz care rămâne stabilă și caldă pe căști circumaurale',
     ],
     gaps: [
-      'Atenuarea severă a frecvențelor înalte și textura lo-fi dau impresia unui export nefinisat, necesitând validare umană A&R',
+      'Atenuarea severă a frecvențelor înalte și textura lo-fi dau impresia unui export nefinisat, necesitând validare umană din partea echipei de selecție',
       'Evoluția lentă a aranjamentului amână conturarea motivului melodic principal după secunda a opta',
     ],
     mentorshipNotes: [
@@ -1146,18 +1145,21 @@ export async function runSeed(): Promise<RunSeedSummary> {
       }
     }
 
-    // 5. Insert 50 salted SHA-256 hashed ticket codes (HACKSTAGE-2026-0001 .. 0050)
+    // 5. Insert salted SHA-256 hashed ticket codes:
+    //    ENCORE-2026-0001..0050 (primary Encore brand) + HACKSTAGE-2026-0001..0050 (legacy compatibility)
     let ticketsInserted = 0;
-    for (let i = 1; i <= 50; i++) {
-      const rawCode = `HACKSTAGE-2026-${String(i).padStart(4, '0')}`;
-      const codeHash = hashTicketCode(rawCode);
-      const res = await client.query(
-        `INSERT INTO ticket_codes (code_hash, is_active)
-         VALUES ($1, true)
-         ON CONFLICT (code_hash) DO NOTHING`,
-        [codeHash],
-      );
-      ticketsInserted += res.rowCount ?? 0;
+    for (const prefix of ['ENCORE-2026', 'HACKSTAGE-2026'] as const) {
+      for (let i = 1; i <= 50; i++) {
+        const rawCode = `${prefix}-${String(i).padStart(4, '0')}`;
+        const codeHash = hashTicketCode(rawCode);
+        const res = await client.query(
+          `INSERT INTO ticket_codes (code_hash, is_active)
+           VALUES ($1, true)
+           ON CONFLICT (code_hash) DO NOTHING`,
+          [codeHash],
+        );
+        ticketsInserted += res.rowCount ?? 0;
+      }
     }
 
     // 6. Seed 1 realistic closed historical Break Takeover poll on 'Scena Principala'
@@ -1214,7 +1216,7 @@ export async function runSeed(): Promise<RunSeedSummary> {
              'seed-dj'
            )
            RETURNING id`,
-          [stagingStage, DEFAULT_BREAK_SPONSOR_LABEL],
+          [stagingStage, 'Break oferit de Scena Sonora Partner'],
         );
         const pollId = pollRes.rows[0]?.id;
         if (!pollId) throw new Error('Failed to insert seeded Break Takeover poll');
@@ -1315,7 +1317,7 @@ export async function runSeed(): Promise<RunSeedSummary> {
           listens: totalListens,
           qualifiedListens: totalQualified,
           votes: totalVotes,
-          ticketCodesTotal: 50,
+          ticketCodesTotal: 100,
           ticketCodesNewlyInserted: ticketsInserted,
           historicalBreakPolls,
           historicalBreakVotes,
@@ -1340,7 +1342,7 @@ export async function runSeed(): Promise<RunSeedSummary> {
 
   console.log('[seed] Completed cleanly:', JSON.stringify(summary, null, 2));
   console.log(
-    '[seed] Sample demo ticket codes (hashed in DB): HACKSTAGE-2026-0001 .. HACKSTAGE-2026-0050',
+    '[seed] Sample demo ticket codes (hashed in DB): ENCORE-2026-0001 .. ENCORE-2026-0050 (plus HACKSTAGE-2026-0001 .. 0050)',
   );
   return summary;
 }

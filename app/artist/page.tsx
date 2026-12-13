@@ -79,7 +79,7 @@ const T = {
     city: "Oraș",
     venue: "Locul",
     tickets: "Link bilete (opțional)",
-    stats: { tracks: "Piese", listens: "Ascultări", saved: "Salvate", followers: "Urmăritori" },
+    stats: { tracks: "Piese", listens: "Ascultări", votes: "Voturi", followers: "Urmăritori" },
     linked: "legat de",
     remove: "Șterge",
     removed: "Șters",
@@ -123,7 +123,7 @@ const T = {
     city: "City",
     venue: "Venue",
     tickets: "Ticket link (optional)",
-    stats: { tracks: "Songs", listens: "Listens", saved: "Saved", followers: "Followers" },
+    stats: { tracks: "Songs", listens: "Listens", votes: "Votes", followers: "Followers" },
     linked: "linked to",
     remove: "Delete",
     removed: "Deleted",
@@ -224,12 +224,45 @@ export default function Studio() {
   const [socialsDirty, setSocialsDirty] = useState(false);
   const [show, setShow] = useState({ date: "", city: "", venue: "", ticketUrl: "" });
   const [busy, setBusy] = useState<string | null>(null);
+  const [liveAudioEdited, setLiveAudioEdited] = useState<Record<string, boolean>>({});
+  const checkedEditsRef = useRef<Set<string>>(new Set());
   const audioCache = useRef(new Map<string, { url: string; startS: number; endS: number }>());
 
   const a = profile.data?.artist ?? null;
   const tracks = mine.data?.tracks ?? [];
   const top5 = (shortlist.data?.items ?? []).map((x) => x.trackId);
   const seed = a ? hashString(a.id) : 7;
+
+  // Verify whether tracks with editedAt actually have an active live audio edit (audioVersion > 0, not reverted to original).
+  useEffect(() => {
+    for (const x of tracks) {
+      if (!x.editedAt) continue;
+      const ext = x as ArtistTrackRow & {
+        audioVersion?: number;
+        storageKey?: string | null;
+        originalStorageKey?: string | null;
+      };
+      if (typeof ext.audioVersion === "number") {
+        const isEdited =
+          ext.audioVersion > 0 &&
+          (!ext.originalStorageKey || !ext.storageKey || ext.storageKey !== ext.originalStorageKey);
+        setLiveAudioEdited((cur) => (cur[x.id] === isEdited ? cur : { ...cur, [x.id]: isEdited }));
+        continue;
+      }
+      const cacheTag = `${x.id}:${x.editedAt}`;
+      if (checkedEditsRef.current.has(cacheTag)) continue;
+      checkedEditsRef.current.add(cacheTag);
+      void enc
+        .audioEdits(x.id)
+        .then((res) => {
+          const ver = res.audioVersion ?? 0;
+          const activeLive = (res.items ?? []).find((it) => it.status === "live");
+          const isEdited = ver > 0 && Boolean(activeLive && activeLive.op !== "revert");
+          setLiveAudioEdited((cur) => (cur[x.id] === isEdited ? cur : { ...cur, [x.id]: isEdited }));
+        })
+        .catch(() => {});
+    }
+  }, [tracks]);
 
   useEffect(() => {
     if (!a) return;
@@ -410,7 +443,7 @@ export default function Studio() {
     ? [
         { k: "tracks", value: a.stats.tracks, label: tt.stats.tracks },
         { k: "listens", value: a.stats.listens, label: tt.stats.listens },
-        { k: "saved", value: a.stats.votes, label: tt.stats.saved },
+        { k: "votes", value: a.stats.votes, label: tt.stats.votes },
         { k: "followers", value: a.stats.followers ?? a.stats.fans, label: tt.stats.followers },
       ]
     : [];
@@ -421,26 +454,10 @@ export default function Studio() {
         title={tt.title}
         actions={
           a ? (
-            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              <button
-                type="button"
-                className="btn btn-gray btn-sm"
-                onClick={() => void copyPublicLink()}
-                aria-label={t.artist.copyLink}
-                title={t.artist.copyLink}
-              >
-                <Copy size={15} strokeWidth={2.2} />
-                <span className="btn-label">{t.artist.copyLink}</span>
-              </button>
-              <Link href={`/a/${a.id}`} className="btn btn-gray btn-sm" aria-label={tt.asFan} title={tt.asFan}>
-                <Eye size={16} strokeWidth={2.2} />
-                <span className="btn-label">{tt.asFan}</span>
-              </Link>
-              <Link href="/artist/analytics" className="btn btn-gray btn-sm" aria-label={tt.analytics} title={tt.analytics}>
-                <BarChart3 size={15} strokeWidth={2.2} />
-                <span className="btn-label">{tt.analytics}</span>
-              </Link>
-            </div>
+            <Link href={`/a/${a.id}`} className="btn btn-gray btn-sm" aria-label={tt.asFan} title={tt.asFan}>
+              <Eye size={16} strokeWidth={2.2} />
+              <span className="btn-label">{tt.asFan}</span>
+            </Link>
           ) : undefined
         }
       />
@@ -475,6 +492,18 @@ export default function Studio() {
             ) : null}
           </div>
           <div className="ap-actions">
+            {a && (
+              <button
+                type="button"
+                className="btn btn-gray"
+                onClick={() => void copyPublicLink()}
+                aria-label={t.artist.copyLink}
+                title={t.artist.copyLink}
+              >
+                <Copy size={15} strokeWidth={2.2} />
+                {t.artist.copyLink}
+              </button>
+            )}
             <Link href="/artist/analytics" className="btn btn-gray">
               <BarChart3 size={16} strokeWidth={2.2} />
               {tt.analytics}
@@ -580,7 +609,7 @@ export default function Studio() {
                     <div style={{ minWidth: 0 }}>
                       <div className="row-title ellipsis">{x.title}</div>
                       <div className="row-sub ellipsis">
-                        {[x.genre ? L.genre(x.genre, lang) : null, x.editedAt ? tt.edited : null].filter(Boolean).join(" · ")}
+                        {[x.genre ? L.genre(x.genre, lang) : null, liveAudioEdited[x.id] ? tt.edited : null].filter(Boolean).join(" · ")}
                       </div>
                     </div>
                     <StatusChip k={statusOf(x, top5)} />

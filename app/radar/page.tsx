@@ -252,15 +252,16 @@ export default function RadarPage() {
                 </p>
               ) : (
                 leaders.map((x, i) => (
-                  <Link key={x.trackId} href={`/dashboard/${x.trackId}?from=top`} className="leader">
+                  <Link key={x.trackId} href={`/dashboard/${x.trackId}?from=radar`} className="leader">
                     <span className="rank" style={{ color: "var(--label)" }}>
                       {i + 1}
                     </span>
                     <Cover seed={coverSeed(x.trackId)} src={x.coverUrl} size={44} radius={8} />
                     <div style={{ minWidth: 0 }}>
                       <div className="headline ellipsis">{x.title}</div>
-                      <div className="row-sub ellipsis num">
-                        {`${x.artistName} · ${tt.likedOf(x.audience.votes, x.audience.qualifiedListens)}`}
+                      <div className="row-sub ellipsis">{x.artistName}</div>
+                      <div className="row-sub num" style={{ fontSize: 12, whiteSpace: "nowrap" }}>
+                        {tt.likedOf(x.audience.votes, x.audience.qualifiedListens)}
                       </div>
                     </div>
                     <span className="headline num">{`${fmt(Math.round(x.audience.wilsonScore * 100))}%`}</span>

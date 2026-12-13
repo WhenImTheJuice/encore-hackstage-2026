@@ -6,7 +6,7 @@
 import { z } from 'zod';
 import { query, withTransaction } from '@/server/db/client';
 import { appendAuditLog } from '@/server/db/queries';
-import { mergeLibrary } from '@/server/encore/library';
+import { mergeFanIdentityOnUpgrade } from '@/server/voting/service';
 import { createVoterCookieHeader, getVoterSessionFromRequest, verifySignedToken } from '@/server/security/auth';
 import {
   enforceRateLimit,
@@ -96,8 +96,8 @@ export async function POST(req: Request): Promise<Response> {
       logServerError('demo:claim:audit', auditErr);
     }
 
-    await mergeLibrary(existingSession?.voterId, voterId).catch((mergeErr) =>
-      logServerError('demo:claim:library', mergeErr),
+    await mergeFanIdentityOnUpgrade(existingSession?.voterId, voterId).catch((mergeErr) =>
+      logServerError('demo:claim:upgrade-merge', mergeErr),
     );
 
     return jsonOk(

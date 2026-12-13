@@ -1,5 +1,5 @@
-import { mergeLibrary } from '@/server/encore/library';
 import { randomBytes } from 'node:crypto';
+import { mergeFanIdentityOnUpgrade } from '@/server/voting/service';
 import {
   VoterSessionRequestSchema,
   VoterSessionResponseSchema,
@@ -54,17 +54,22 @@ function respondWithSession(session: VoterSession, req: Request, status = 200): 
 }
 
 export async function POST(req: Request): Promise<Response> {
-  const limited = enforceRateLimit(req, 'voters:session', 30, 60_000);
-  if (limited) return limited;
-
   const parsed = await parseJsonBody(req, VoterSessionRequestSchema, { maxBytes: 2 * 1024 });
-  if (!parsed.ok) return parsed.response;
+  if (!parsed.ok) {
+    const limited = enforceRateLimit(req, 'voters:session', 120, 60_000);
+    if (limited) return limited;
+    return parsed.response;
+  }
   const input = parsed.data;
 
   try {
     const existing = await resolveExistingSession(req);
 
     if (input.mode === 'live_room') {
+      // Generous per-IP budget so shared festival Wi-Fi NAT doesn't hit 429 on anonymous sessions.
+      const liveRoomLimited = enforceRateLimit(req, 'voters:session', 120, 60_000);
+      if (liveRoomLimited) return liveRoomLimited;
+
       // Any valid session (live_room or the stronger ticket session) is reused.
       if (existing) return respondWithSession(existing, req);
 
@@ -83,7 +88,7 @@ export async function POST(req: Request): Promise<Response> {
     // mode === 'ticket'
     if (existing?.kind === 'ticket') return respondWithSession(existing, req);
 
-    // Tighter per-client budget for ticket guesses on top of the route limit.
+    // Strict brute-force limit ONLY for ticket code redemption.
     const ticketLimited = enforceRateLimit(req, 'voters:ticket', 10, 10 * 60_000);
     if (ticketLimited) return ticketLimited;
 
@@ -123,7 +128,9 @@ export async function POST(req: Request): Promise<Response> {
     }
 
     if (existing?.kind === 'live_room') {
-      await mergeLibrary(existing.voterId, voterRow.id).catch((err) => logServerError('voters:session:library', err));
+      await mergeFanIdentityOnUpgrade(existing.voterId, voterRow.id).catch((err) =>
+        logServerError('voters:session:upgrade-merge', err),
+      );
     }
     return respondWithSession({ voterId: voterRow.id, kind: 'ticket' }, req, voterRow.inserted ? 201 : 200);
   } catch (err) {

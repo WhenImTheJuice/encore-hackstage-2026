@@ -1,7 +1,7 @@
 "use client";
 // Label inbox on the real triage engine: clickable catalog needs, source filter, search,
 // latest vs score, and clean anti-bias Discovery injection (never for pending/flagged tracks).
-import { AlertCircle, Download, Ellipsis, Eye, EyeOff, Inbox, Plus, QrCode, Search, Star, Trash2, X } from "lucide-react";
+import { AlertCircle, Download, Ellipsis, Eye, EyeOff, Inbox, Plus, QrCode, Search, ShieldCheck, Star, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -218,6 +218,8 @@ export default function InboxPage() {
     void persistNeed({ ...g, active: true, priority: nextPrio }, idx);
   };
 
+  const pendingCount = useMemo(() => last.filter((x) => x.moderation === "pending").length, [last]);
+
   const subtitle =
     s.lang === "ro"
       ? "Piesele trimise, ordonate după criteriile voastre și reacția publicului."
@@ -250,9 +252,28 @@ export default function InboxPage() {
                   <Download />
                   {t.label.exportCsv}
                 </button>
-                <Link href="/dashboard/access" role="menuitem" onClick={close}>
+                <Link
+                  href="/dashboard/review"
+                  role="menuitem"
+                  onClick={close}
+                  style={{ display: "flex", alignItems: "center", gap: 10, whiteSpace: "nowrap" }}
+                >
+                  <ShieldCheck />
+                  <span>{t.nav.review}</span>
+                  {pendingCount > 0 && (
+                    <span className="nav-badge num" style={{ marginLeft: "auto" }}>
+                      {pendingCount}
+                    </span>
+                  )}
+                </Link>
+                <Link
+                  href="/dashboard/access"
+                  role="menuitem"
+                  onClick={close}
+                  style={{ display: "flex", alignItems: "center", gap: 10, whiteSpace: "nowrap" }}
+                >
                   <QrCode />
-                  {s.lang === "ro" ? "Bilete & QR" : "Tickets & QR"}
+                  <span>{s.lang === "ro" ? "Bilete & QR" : "Tickets & QR"}</span>
                 </Link>
               </>
             )}
@@ -393,8 +414,8 @@ export default function InboxPage() {
             </button>
           ))}
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-          <div style={{ position: "relative", minWidth: 210 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", flex: "1 1 320px", justifyContent: "flex-end" }}>
+          <div style={{ position: "relative", flex: "1 1 260px", minWidth: 250, maxWidth: 360 }}>
             <Search
               size={14}
               strokeWidth={2.4}
@@ -407,7 +428,7 @@ export default function InboxPage() {
               onChange={(e) => setSearch(e.target.value)}
               placeholder={s.lang === "ro" ? "Caută piesă, artist sau gen…" : "Search song, artist, or genre…"}
               aria-label={s.lang === "ro" ? "Caută în Inbox" : "Search Inbox"}
-              style={{ height: 34, paddingLeft: 34, paddingRight: 12, fontSize: 13 }}
+              style={{ width: "100%", height: 34, paddingLeft: 34, paddingRight: 12, fontSize: 13 }}
             />
           </div>
           <Segmented<Sort>

@@ -122,15 +122,24 @@ export default function VotePage() {
     };
   }, [item, qualified, voted, started, reached10s, playing]);
 
+  const markHeard = useCallback((trackId: string) => {
+    if (heardIds.current.has(trackId)) return;
+    heardIds.current.add(trackId);
+    actions.fanHeard();
+  }, []);
+
+  useEffect(() => {
+    if (item && (qualified || voted)) {
+      markHeard(item.trackId);
+    }
+  }, [item, qualified, voted, markHeard]);
+
   useEffect(() => {
     if (ended && item) {
       report(item.trackId, hookLen, true);
-      if (!heardIds.current.has(item.trackId)) {
-        heardIds.current.add(item.trackId);
-        actions.fanHeard();
-      }
+      markHeard(item.trackId);
     }
-  }, [ended, item, hookLen, report]);
+  }, [ended, item, hookLen, report, markHeard]);
 
   // Reset media error counter once audio actually plays cleanly.
   useEffect(() => {
@@ -203,7 +212,7 @@ export default function VotePage() {
             if ((qe as ApiError).status === 409) {
               setNope((n) => n + 1);
               buzz(20);
-              toast(t.fan.wait10s, "err");
+              toast(t.fan.wait10s, "info");
             } else {
               toast(t.common.error, "err");
             }
@@ -212,11 +221,12 @@ export default function VotePage() {
         } else {
           setNope((n) => n + 1);
           buzz(20);
-          toast(t.fan.wait10s);
+          toast(t.fan.wait10s, "info");
           return;
         }
       }
       const r = await api.vote(item.trackId);
+      markHeard(item.trackId);
       setReveal(r);
       setBurst((b) => b + 1);
       actions.fanLoved();
@@ -226,14 +236,14 @@ export default function VotePage() {
       if ((e as ApiError).status === 409) {
         setNope((n) => n + 1);
         buzz(20);
-        toast(t.fan.wait10s, "err");
+        toast(t.fan.wait10s, "info");
       } else {
         toast(t.common.error, "err");
       }
     } finally {
       votingRef.current = false;
     }
-  }, [item, voted, t]);
+  }, [item, voted, t, markHeard]);
 
   const next = useCallback(async () => {
     if (!item || loadingRef.current) return;

@@ -42,7 +42,9 @@ export type EditableAudioOp = 'cut' | 'replace_range' | 'replace_all';
 
 const DEFAULT_FADE_MS = 120;
 const MIN_SELECTION_SPAN_S = 0.2;
+const SHORT_TRACK_THRESHOLD_S = 16;
 const SHORT_TRACK_MIN_REMAINING_S = 5;
+const CROSSFADE_FLOOR_TOLERANCE_S = 0.5;
 const MAX_REPLACEMENT_RANGE_DURATION_S = 60;
 const MIN_REPLACE_ALL_DURATION_S = 5;
 const ALLOWED_EXTS: readonly DetectedAudioFormat[] = ['mp3', 'wav', 'flac'];
@@ -533,9 +535,13 @@ export async function createAudioEditPreview(
   const op = input.op;
   const fadeMs = input.fadeMs ?? DEFAULT_FADE_MS;
   const fadeS = fadeMs / 1000;
-  const minRemainingS =
-    durationS >= PLATFORM_LIMITS.HOOK_DURATION_SECONDS
+  const minRemainingLabelS =
+    durationS >= SHORT_TRACK_THRESHOLD_S
       ? PLATFORM_LIMITS.HOOK_DURATION_SECONDS
+      : SHORT_TRACK_MIN_REMAINING_S;
+  const minRemainingFloorS =
+    durationS >= SHORT_TRACK_THRESHOLD_S
+      ? PLATFORM_LIMITS.HOOK_DURATION_SECONDS - CROSSFADE_FLOOR_TOLERANCE_S
       : SHORT_TRACK_MIN_REMAINING_S;
 
   let startS: number | undefined;
@@ -566,10 +572,10 @@ export async function createAudioEditPreview(
     const b = endS!;
     const effFade = a > 0 && b < durationS ? Math.min(fadeS, a, durationS - b, 0.5) : 0;
     const expectedRemaining = durationS - (b - a) - effFade;
-    if (expectedRemaining < minRemainingS) {
+    if (expectedRemaining < minRemainingFloorS) {
       throw new HttpError(
         400,
-        `Piesa rezultată trebuie să aibă cel puțin ${minRemainingS} secunde.`,
+        `Piesa rezultată trebuie să aibă cel puțin ${minRemainingLabelS} secunde.`,
       );
     }
   }
@@ -611,10 +617,10 @@ export async function createAudioEditPreview(
       if (expectedDuration > PLATFORM_LIMITS.MAX_TRACK_DURATION_SECONDS) {
         throw new HttpError(400, 'Piesa rezultată depășește durata maximă de 10 minute.');
       }
-      if (expectedDuration < minRemainingS) {
+      if (expectedDuration < minRemainingFloorS) {
         throw new HttpError(
           400,
-          `Piesa rezultată trebuie să aibă cel puțin ${minRemainingS} secunde.`,
+          `Piesa rezultată trebuie să aibă cel puțin ${minRemainingLabelS} secunde.`,
         );
       }
     } else {

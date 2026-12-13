@@ -1,5 +1,5 @@
 "use client";
-import { AlertCircle, CircleCheck, X } from "lucide-react";
+import { AlertCircle, CircleCheck, Info, X } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -305,7 +305,7 @@ export function Menu({
 }
 
 // ---------------------------------------------------------------- Toasts
-export type ToastTone = "ok" | "err";
+export type ToastTone = "ok" | "err" | "info";
 interface ToastItem {
   id: number;
   text: string;
@@ -344,8 +344,17 @@ export function Toaster() {
   return (
     <div className="toasts" aria-live="polite">
       {list.map((t) => (
-        <div key={t.id} className={`toast glass glass-thick ${t.tone === "err" ? "toast-err" : ""} ${t.out ? "out" : ""}`}>
-          {t.tone === "err" ? <AlertCircle strokeWidth={2.4} /> : <CircleCheck strokeWidth={2.4} />}
+        <div
+          key={t.id}
+          className={`toast glass glass-thick ${t.tone === "err" ? "toast-err" : t.tone === "info" ? "toast-info" : ""} ${t.out ? "out" : ""}`}
+        >
+          {t.tone === "err" ? (
+            <AlertCircle strokeWidth={2.4} />
+          ) : t.tone === "info" ? (
+            <Info strokeWidth={2.4} />
+          ) : (
+            <CircleCheck strokeWidth={2.4} />
+          )}
           {t.text}
         </div>
       ))}

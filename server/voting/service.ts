@@ -2,8 +2,9 @@
  * Voting domain service: blind feed selection, listen lifecycle, server-side qualification
  * and vote casting. All SQL is parameterised; time rules are evaluated on the DB server clock.
  */
-import { query } from '@/server/db/client';
+import { query, withTransaction } from '@/server/db/client';
 import { appendAuditLog } from '@/server/db/queries';
+import { mergeLibrary } from '@/server/encore/library';
 import { getEnv } from '@/server/env';
 import { getStorage } from '@/server/storage';
 import {
@@ -329,5 +330,78 @@ export async function castVote(
     artistName: r.stage_name,
     trackTitle: r.title,
     sourceKind: r.source_kind,
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Fan identity upgrade merge (anonymous live_room -> verified ticket)        */
+/* -------------------------------------------------------------------------- */
+
+const MAX_PLAY_HISTORY_ROWS = 50;
+
+/**
+ * Preserves a fan's library, profile cosmetics, followed artists, and listening
+ * history when upgrading from an anonymous `live_room` voterId to a `ticket` voterId.
+ */
+export async function mergeFanIdentityOnUpgrade(
+  oldVoterId: string | null | undefined,
+  newVoterId: string,
+): Promise<void> {
+  if (!oldVoterId || oldVoterId === newVoterId) return;
+
+  await mergeLibrary(oldVoterId, newVoterId);
+
+  await withTransaction(async (client) => {
+    // 1. Copy fan profile cosmetics without overwriting already-customized destination fields.
+    await client.query(
+      `INSERT INTO fan_profiles (voter_id, display_name, avatar_color, favorite_genres, updated_at)
+       SELECT $2::uuid, display_name, avatar_color, favorite_genres, now()
+         FROM fan_profiles
+        WHERE voter_id = $1::uuid
+       ON CONFLICT (voter_id) DO UPDATE
+         SET display_name = COALESCE(fan_profiles.display_name, EXCLUDED.display_name),
+             avatar_color = CASE
+               WHEN fan_profiles.avatar_color = 'pink' THEN EXCLUDED.avatar_color
+               ELSE fan_profiles.avatar_color
+             END,
+             favorite_genres = CASE
+               WHEN jsonb_array_length(fan_profiles.favorite_genres) = 0 THEN EXCLUDED.favorite_genres
+               ELSE fan_profiles.favorite_genres
+             END,
+             updated_at = now()`,
+      [oldVoterId, newVoterId],
+    );
+    await client.query('DELETE FROM fan_profiles WHERE voter_id = $1::uuid', [oldVoterId]);
+
+    // 2. Carry over followed artists and clear old anonymous rows to avoid double-counting followers.
+    await client.query(
+      `INSERT INTO artist_follows (voter_id, artist_id, created_at)
+       SELECT $2::uuid, artist_id, created_at
+         FROM artist_follows
+        WHERE voter_id = $1::uuid
+       ON CONFLICT (voter_id, artist_id) DO NOTHING`,
+      [oldVoterId, newVoterId],
+    );
+    await client.query('DELETE FROM artist_follows WHERE voter_id = $1::uuid', [oldVoterId]);
+
+    // 3. Reassign play history to the upgraded ticket voter and enforce the 50-row cap.
+    await client.query(
+      `UPDATE play_history
+          SET voter_id = $2::uuid
+        WHERE voter_id = $1::uuid`,
+      [oldVoterId, newVoterId],
+    );
+    await client.query(
+      `DELETE FROM play_history
+        WHERE voter_id = $1::uuid
+          AND id NOT IN (
+            SELECT id
+              FROM play_history
+             WHERE voter_id = $1::uuid
+             ORDER BY played_at DESC
+             LIMIT $2
+          )`,
+      [newVoterId, MAX_PLAY_HISTORY_ROWS],
+    );
   });
 }

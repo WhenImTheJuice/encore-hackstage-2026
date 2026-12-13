@@ -43,6 +43,15 @@ function TabParamSync({ onTab }: { onTab: (tab: ArtistTab) => void }) {
   return null;
 }
 
+function FromParamSync({ onFrom }: { onFrom: (from: string | null) => void }) {
+  const search = useSearchParams();
+  const raw = search.get("from");
+  useEffect(() => {
+    onFrom(raw);
+  }, [raw, onFrom]);
+  return null;
+}
+
 export function statusOf(t: { status: string; moderation: string; id?: string; trackId?: string }, top5: string[]): StatusKey {
   if (t.status !== "ready") return "analyzing";
   if (t.moderation === "pending") return "review";
@@ -88,6 +97,10 @@ export function TrackView({
     if (typeof window === "undefined") return "overview";
     return parseTab(new URLSearchParams(window.location.search).get("tab"));
   });
+  const [fromParam, setFromParam] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    return new URLSearchParams(window.location.search).get("from");
+  });
   const [fixOpen, setFixOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -108,8 +121,11 @@ export function TrackView({
   const curve = retention.points.map((x) => Math.round(x.remainingPct));
   const hasCurve = retention.totalListens > 0 && curve.length === 16;
   const stage = detail.liveStageDemand;
-  const resolvedBackHref = backHref ?? (mode === "artist" ? "/artist" : "/dashboard");
-  const resolvedBackLabel = backLabel ?? (mode === "artist" ? t.nav.artist : t.nav.dashboard);
+  const isRadarBack = mode === "label" && fromParam === "radar";
+  const resolvedBackHref = isRadarBack ? "/radar" : backHref ?? (mode === "artist" ? "/artist" : "/dashboard");
+  const resolvedBackLabel = isRadarBack
+    ? t.nav.radar
+    : backLabel ?? (mode === "artist" ? "Studio" : t.nav.dashboard);
   const hideDuplicateVocal =
     analysis?.language === "instrumental" &&
     (analysis.vocal === "instrumental" || (analysis.vocal as string) === "fara_voce");
@@ -346,9 +362,13 @@ export function TrackView({
 
   return (
     <div className="page" style={{ position: "relative" }}>
-      {mode === "artist" && (
+      {mode === "artist" ? (
         <Suspense fallback={null}>
           <TabParamSync onTab={setTab} />
+        </Suspense>
+      ) : (
+        <Suspense fallback={null}>
+          <FromParamSync onFrom={setFromParam} />
         </Suspense>
       )}
       <div className="tint" aria-hidden style={{ background: `radial-gradient(50% 60% at 30% 40%, ${c1}, transparent 70%), radial-gradient(40% 50% at 70% 30%, ${c2}, transparent 70%)` }} />
@@ -405,7 +425,11 @@ export function TrackView({
             {mode === "artist" ? (
               <>
                 {detail.extra?.owner && (
-                  <button type="button" className="btn btn-primary" onClick={() => selectTab("edit")}>
+                  <button
+                    type="button"
+                    className={tab === "edit" ? "btn btn-primary" : "btn btn-gray"}
+                    onClick={() => selectTab("edit")}
+                  >
                     <SlidersHorizontal strokeWidth={2.4} />
                     {t.artist.edit}
                   </button>

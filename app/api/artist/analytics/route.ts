@@ -43,6 +43,7 @@ interface ListenAnalyticsRow {
 interface VoteAnalyticsRow {
   track_id: string;
   voter_id: string;
+  data_origin: string;
 }
 
 interface SaveAnalyticsRow {
@@ -87,7 +88,7 @@ export async function GET(req: Request): Promise<Response> {
         [artistId],
       ),
       query<VoteAnalyticsRow>(
-        `SELECT v.track_id, v.voter_id
+        `SELECT v.track_id, v.voter_id, v.data_origin
            FROM votes v
            JOIN tracks t ON t.id = v.track_id
           WHERE t.artist_id = $1`,
@@ -134,7 +135,7 @@ export async function GET(req: Request): Promise<Response> {
 
     for (const row of listens) {
       engagedVoters.add(row.voter_id);
-      if (row.data_origin === 'live_room') liveRoomCount += 1;
+      if (row.data_origin === 'live_room' || row.data_origin === 'seed') liveRoomCount += 1;
       else if (row.data_origin === 'ticket') ticketCount += 1;
 
       const sample: ListenSample = {
@@ -154,17 +155,26 @@ export async function GET(req: Request): Promise<Response> {
     // Group votes by track and track voters who voted.
     const votesByTrack = new Map<string, number>();
     const votersWhoVoted = new Set<string>();
+    const favVotersByTrack = new Map<string, Set<string>>();
     for (const row of votes) {
       engagedVoters.add(row.voter_id);
       votersWhoVoted.add(row.voter_id);
       votesByTrack.set(row.track_id, (votesByTrack.get(row.track_id) ?? 0) + 1);
+      // Seeded demo baseline votes mirror blind-feed saves without populating playlists
+      // (preserving reset-demo's zero-playlists baseline invariant).
+      if (row.data_origin === 'seed') {
+        let set = favVotersByTrack.get(row.track_id);
+        if (!set) {
+          set = new Set<string>();
+          favVotersByTrack.set(row.track_id, set);
+        }
+        set.add(row.voter_id);
+      }
     }
 
     // Group favorites and custom playlist saves by track and by voter (for repeat listeners).
-    const favsByTrack = new Map<string, number>();
     const playlistAddsByTrack = new Map<string, number>();
     const savedItemsByVoter = new Map<string, Set<string>>();
-    let totalFavoritesSaves = 0;
     let totalPlaylistAdds = 0;
 
     for (const row of saves) {
@@ -180,13 +190,24 @@ export async function GET(req: Request): Promise<Response> {
       }
       if (row.track_id) {
         if (row.is_favorites) {
-          favsByTrack.set(row.track_id, (favsByTrack.get(row.track_id) ?? 0) + 1);
-          totalFavoritesSaves += 1;
+          let set = favVotersByTrack.get(row.track_id);
+          if (!set) {
+            set = new Set<string>();
+            favVotersByTrack.set(row.track_id, set);
+          }
+          set.add(row.voter_id);
         } else {
           playlistAddsByTrack.set(row.track_id, (playlistAddsByTrack.get(row.track_id) ?? 0) + 1);
           totalPlaylistAdds += 1;
         }
       }
+    }
+
+    const favsByTrack = new Map<string, number>();
+    let totalFavoritesSaves = 0;
+    for (const [trackId, voters] of favVotersByTrack.entries()) {
+      favsByTrack.set(trackId, voters.size);
+      totalFavoritesSaves += voters.size;
     }
 
     // Stage wins & appearances by track.

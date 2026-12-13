@@ -10,7 +10,7 @@
 .stage {
   position: relative;
   isolation: isolate;
-  overflow: hidden;
+  overflow: clip;
   height: min(860px, calc(100dvh - 64px));
   width: clamp(340px, calc(min(860px, 100dvh - 64px) * 0.5625), 484px);
   max-width: 100%;
@@ -2066,13 +2066,32 @@
   opacity: 0.38;
   transition: transform 0.9s var(--ease);
 }
-.led-qr {
-  display: grid;
-  justify-items: center;
-  gap: 1.4vw;
+.led-qr,
+.led-main > .led-qr,
+.led-queue > .led-qr,
+.led-winner > .led-qr,
+.led-sponsor > .led-qr,
+.led-wait > .led-qr {
+  display: flex !important;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  width: 380px;
+  max-width: 100%;
+  flex-shrink: 0;
   text-align: center;
+  box-sizing: border-box;
 }
-.led-qr .qr,
+.led-qr .qr {
+  width: 260px !important;
+  height: 260px !important;
+  flex: none;
+  padding: 16px;
+  border-radius: 22px;
+  background: #fff;
+  box-shadow: 0 24px 64px -16px rgba(255, 79, 203, 0.5);
+}
 .led-wait .qr {
   width: 22vw;
   height: 22vw;
@@ -2080,6 +2099,15 @@
   border-radius: 2vw;
   background: #fff;
   box-shadow: 0 2vw 6vw -1vw rgba(255, 79, 203, 0.5);
+}
+.led-qr .url {
+  max-width: 100%;
+  font-size: clamp(14px, 1.25vw, 22px);
+  font-weight: 700;
+  line-height: 1.25;
+  color: rgba(255, 255, 255, 0.9);
+  overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 .led-qr .qr svg,
 .led-wait .qr svg {
@@ -3946,21 +3974,46 @@ select.field {
 
 /* LED Screen modes (1920x1080 & responsive clamp) */
 .led-queue {
-  display: flex;
-  flex-direction: column;
-  gap: clamp(10px, 1.4vh, 20px);
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 380px;
+  gap: clamp(24px, 3vw, 48px);
+  align-items: center;
   width: 100%;
+  min-width: 0;
+  min-height: 0;
 }
-.led-queue > * {
+.led-queue > section {
+  min-width: 0;
+  overflow: hidden;
+}
+.led-queue .led-bar,
+.led-queue-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: clamp(12px, 1.5vw, 24px);
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+.led-queue-row {
   padding: clamp(14px, 1.8vh, 24px) clamp(18px, 2vw, 32px);
   border-radius: clamp(16px, 1.6vw, 24px);
   background: rgba(255, 255, 255, 0.06);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
-  font-size: clamp(20px, 2.2vw, 38px);
+  font-size: clamp(18px, 1.6vw, 30px);
+}
+@media (min-width: 1100px) {
+  .led-main,
+  .led-queue,
+  .led-sponsor {
+    grid-template-columns: minmax(0, 1fr) 380px !important;
+  }
+  .led-winner {
+    grid-template-columns: minmax(200px, min(26vw, 44vh)) minmax(0, 1fr) 380px !important;
+  }
 }
 .led-sponsor {
   display: grid;
@@ -4201,6 +4254,10 @@ select.field {
 }
 
 @media (max-width: 899px) {
+  .list-head.roster-row,
+  .roster-head {
+    display: none;
+  }
   .roster-row {
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 10px;
@@ -4302,8 +4359,11 @@ select.field {
 .search-input::placeholder {
   color: var(--label-3);
 }
-.search-input::-webkit-search-cancel-button {
+.search-input::-webkit-search-cancel-button,
+input[type="search"]::-webkit-search-cancel-button {
   -webkit-appearance: none;
+  appearance: none;
+  display: none;
 }
 .recent-chips {
   display: flex;
@@ -4333,15 +4393,12 @@ select.field {
 }
 .mood-strip {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  overflow-x: auto;
-  scrollbar-width: none;
+  min-width: 0;
+  max-width: 100%;
   padding: 2px 0 4px;
-  -webkit-overflow-scrolling: touch;
-}
-.mood-strip::-webkit-scrollbar {
-  display: none;
 }
 .mood-strip > * {
   flex: none;
@@ -4456,17 +4513,9 @@ select.field {
 
 .artist-cards-row {
   display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 176px;
+  grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr));
   gap: 14px;
-  overflow-x: auto;
-  scroll-snap-type: x mandatory;
-  scrollbar-width: none;
-  padding: 2px 2px 8px;
-  margin: -2px -2px 0;
-}
-.artist-cards-row::-webkit-scrollbar {
-  display: none;
+  min-width: 0;
 }
 .artist-card {
   scroll-snap-align: start;
@@ -4647,9 +4696,14 @@ select.field {
   margin-top: 16px;
 }
 .badges-strip {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+}
+@media (min-width: 900px) {
+  .badges-strip {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 .badge-pill {
   display: inline-flex;
@@ -4755,7 +4809,9 @@ select.field {
   }
 }
 @media (max-width: 899px) {
-  .search-bar kbd {
+  .search-bar kbd,
+  .search-kbd,
+  form[role="search"] kbd {
     display: none;
   }
   .profile-head {
@@ -4779,6 +4835,7 @@ select.field {
   .genre-tiles {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
+    min-width: 0;
   }
   .genre-tile {
     min-height: 86px;
@@ -4789,10 +4846,6 @@ select.field {
     flex-wrap: wrap;
     padding: 16px;
     gap: 14px;
-  }
-  .artist-cards-row {
-    grid-auto-columns: 152px;
-    gap: 10px;
   }
   .followed-rail {
     grid-auto-columns: 132px;

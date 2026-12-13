@@ -37,10 +37,20 @@ import type { BreakPollView, DashboardTrackItem } from "@/shared/contracts";
 import {
   BREAK_SCREEN_MODES,
   BREAK_STAGE_NAMES,
-  DEFAULT_BREAK_SPONSOR_LABEL,
   type BreakScreenMode,
   type BreakStageName,
 } from "@/shared/taxonomy";
+
+const DEFAULT_SPONSOR_LABEL = "Partener Encore";
+
+function sanitizeSponsorInput(raw: string | null | undefined): string {
+  const cleaned = (raw ?? "")
+    .replace(/\s*\(fictiv\)\s*/gi, " ")
+    .replace(/^break\s+oferit\s+de\s+/i, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  return cleaned || DEFAULT_SPONSOR_LABEL;
+}
 
 const STAGE_SLUGS: Record<BreakStageName, string> = {
   "Scena Principala": "scena-principala",
@@ -184,10 +194,11 @@ export default function DjPage() {
   // Stage settings (LED screen mode, sponsor, backup track)
   const [screenMode, setScreenMode] = useState<BreakScreenMode>("auto");
   const [sponsorOn, setSponsorOn] = useState(false);
-  const [sponsorLabel, setSponsorLabel] = useState(DEFAULT_BREAK_SPONSOR_LABEL);
+  const [sponsorLabel, setSponsorLabel] = useState(DEFAULT_SPONSOR_LABEL);
   const [backupTrackId, setBackupTrackId] = useState<string>("");
   const [catalogTracks, setCatalogTracks] = useState<DashboardTrackItem[]>([]);
   const [deckLoading, setDeckLoading] = useState(false);
+  const [optimisticLiveId, setOptimisticLiveId] = useState<string | null>(null);
   const audioCache = useRef<Map<string, { url: string; durationS: number; hookStartS: number; hookEndS: number; coverUrl: string | null }>>(
     new Map(),
   );
@@ -228,7 +239,7 @@ export default function DjPage() {
     const spOn = poll?.sponsorOn ?? stageOv?.sponsorOn;
     setSponsorOn(Boolean(spOn));
     const spLabel = poll?.sponsorLabel ?? stageOv?.sponsorLabel;
-    setSponsorLabel(spLabel ?? DEFAULT_BREAK_SPONSOR_LABEL);
+    setSponsorLabel(sanitizeSponsorInput(spLabel));
     if (stageOv?.backupTrackId !== undefined && stageOv.backupTrackId !== null) {
       setBackupTrackId(stageOv.backupTrackId);
     }
@@ -271,6 +282,7 @@ export default function DjPage() {
     const firstQueued = activeQueuePoll?.queue?.find((q) => q.status === "queued");
     if (firstQueued && activeQueuePoll) {
       const opt = activeQueuePoll.options.find((o) => o.trackId === firstQueued.trackId);
+      const liveNow = optimisticLiveId === firstQueued.trackId || p.key === `dj-deck:${stage}:${firstQueued.trackId}`;
       return {
         trackId: firstQueued.trackId,
         title: firstQueued.title,
@@ -280,8 +292,8 @@ export default function DjPage() {
         hookEndS: firstQueued.hookEndS ?? opt?.hookEndS ?? 15,
         fullDurationS: firstQueued.effectiveDurationS ?? firstQueued.durationS ?? 210,
         coverUrl: (opt as { coverUrl?: string | null } | undefined)?.coverUrl ?? null,
-        label: t.dj.nextUp,
-        isLiveNow: false,
+        label: liveNow ? (ro ? "Acum pe boxe" : "On the speakers") : t.dj.nextUp,
+        isLiveNow: liveNow,
       };
     }
 
@@ -289,6 +301,7 @@ export default function DjPage() {
     if (!poll && last && last.status === "closed" && last.totalVotes > 0 && last.winnerTrackId) {
       const w = last.options.find((o) => o.trackId === last.winnerTrackId);
       if (w) {
+        const liveNow = optimisticLiveId === w.trackId || p.key === `dj-deck:${stage}:${w.trackId}`;
         return {
           trackId: w.trackId,
           title: w.title,
@@ -298,14 +311,15 @@ export default function DjPage() {
           hookEndS: w.hookEndS,
           fullDurationS: 210,
           coverUrl: (w as { coverUrl?: string | null }).coverUrl ?? null,
-          label: t.dj.nextUp,
-          isLiveNow: false,
+          label: liveNow ? (ro ? "Acum pe boxe" : "On the speakers") : t.dj.nextUp,
+          isLiveNow: liveNow,
         };
       }
     }
 
     if (poll && poll.options.length > 0) {
       const lead = [...poll.options].sort((a, b) => b.votes - a.votes || a.slotOrder - b.slotOrder)[0]!;
+      const liveNow = optimisticLiveId === lead.trackId || p.key === `dj-deck:${stage}:${lead.trackId}`;
       return {
         trackId: lead.trackId,
         title: lead.title,
@@ -315,13 +329,21 @@ export default function DjPage() {
         hookEndS: lead.hookEndS,
         fullDurationS: 210,
         coverUrl: (lead as { coverUrl?: string | null }).coverUrl ?? null,
-        label: poll.totalVotes > 0 ? (ro ? "Pe locul 1 acum" : "Leading now") : t.dj.nextUp,
-        isLiveNow: false,
+        label: liveNow
+          ? ro
+            ? "Acum pe boxe"
+            : "On the speakers"
+          : poll.totalVotes > 0
+            ? ro
+              ? "Pe locul 1 acum"
+              : "Leading now"
+            : t.dj.nextUp,
+        isLiveNow: liveNow,
       };
     }
 
     return null;
-  }, [activeQueuePoll, poll, last, ro, t.dj.nextUp]);
+  }, [activeQueuePoll, poll, last, ro, t.dj.nextUp, optimisticLiveId, p.key, stage]);
 
   const deckKey = deckTrack ? `dj-deck:${stage}:${deckTrack.trackId}` : null;
   const deckPlaying = Boolean(deckKey && p.key === deckKey && p.playing);
@@ -812,15 +834,29 @@ export default function DjPage() {
                       : `${t.common.play} ${deckTrack.title}`
                   }
                   disabled={deckLoading}
-                  onClick={() =>
+                  onClick={() => {
+                    if (deckKey && p.key === deckKey) {
+                      engine.toggle();
+                      return;
+                    }
+                    setOptimisticLiveId(deckTrack.trackId);
                     void playTrackOnDeck(
                       deckTrack.trackId,
                       deckTrack.title,
                       deckTrack.artistName,
                       deckTrack.audioUrl,
                       deckTrack.coverUrl,
-                    )
-                  }
+                    );
+                    if (activeQueuePoll && !activeQueuePoll.nowPlaying) {
+                      void api
+                        .djAdvanceQueue(activeQueuePoll.id, "next")
+                        .then(() => {
+                          void refresh();
+                          void fetchOverview();
+                        })
+                        .catch(() => {});
+                    }
+                  }}
                 >
                   {deckLoading ? (
                     <span className="spin" />
@@ -1094,7 +1130,7 @@ export default function DjPage() {
                 setSponsorOn(checked);
                 void updateStagePatch({
                   sponsorOn: checked,
-                  sponsorLabel: sponsorLabel.trim().length >= 2 ? sponsorLabel.trim() : DEFAULT_BREAK_SPONSOR_LABEL,
+                  sponsorLabel: sponsorLabel.trim().length >= 2 ? sponsorLabel.trim() : DEFAULT_SPONSOR_LABEL,
                 });
               }}
               label={ro ? "Activează slide sponsor" : "Toggle sponsor slide"}
@@ -1111,7 +1147,7 @@ export default function DjPage() {
                 }
               }}
               maxLength={100}
-              placeholder={DEFAULT_BREAK_SPONSOR_LABEL}
+              placeholder={DEFAULT_SPONSOR_LABEL}
               aria-label={ro ? "Text partener rundă" : "Round partner text"}
             />
           </div>
@@ -1141,7 +1177,7 @@ export default function DjPage() {
               {t.dj.demoTicketSub}
             </p>
             <div style={{ display: "flex", gap: 8, marginTop: 14, flexWrap: "wrap", justifyContent: "center" }}>
-              <button type="button" className="btn btn-primary btn-sm" onClick={() => void copyText(ticket.rawCode)}>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => void copyText(ticket.displayCode)}>
                 <Copy size={14} strokeWidth={2.4} />
                 <span>{ro ? "Copiază codul" : "Copy code"}</span>
               </button>
