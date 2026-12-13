@@ -460,7 +460,7 @@ export default function ProfilePage() {
           {/* 2. Personal Stats (4 tiles) */}
           <section>
             <h2 className="title-2 sec-title">{t.statsTitle}</h2>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 12 }}>
+            <div className="profile-stats">
               <div className="card kpi-card">
                 <div className="kpi-head">
                   <span>{t.discovered}</span>
@@ -500,13 +500,7 @@ export default function ProfilePage() {
                 {`${FAN_BADGE_IDS.filter((id) => badgeUnlocked.has(id)).length} / ${FAN_BADGE_IDS.length}`}
               </span>
             </div>
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fill, minmax(186px, 1fr))",
-                gap: 10,
-              }}
-            >
+            <div className="badges-strip">
               {FAN_BADGE_IDS.map((id) => {
                 const meta = BADGE_META[id];
                 const earned = badgeUnlocked.has(id);

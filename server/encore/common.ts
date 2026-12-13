@@ -195,7 +195,11 @@ export async function trackExtra(trackId: string, owner: boolean) {
   }>(
     `SELECT t.artist_id, a.bio, a.avatar_key, t.cover_key, t.artist_tags, t.caption_override, t.trim_start_s, t.trim_end_s,
             t.edited_at, t.mime, t.size_bytes, t.sha256, t.rights_declared, a.is_signed, a.visible_to_ar,
-            (SELECT count(*)::int FROM playlist_items pi WHERE pi.track_id = t.id) AS saves
+            (SELECT count(DISTINCT voter_id)::int FROM (
+               SELECT p.voter_id FROM playlist_items pi JOIN playlists p ON p.id = pi.playlist_id WHERE pi.track_id = t.id
+               UNION
+               SELECT v.voter_id FROM votes v WHERE v.track_id = t.id AND v.data_origin = 'seed'
+             ) sv) AS saves
        FROM tracks t JOIN artists a ON a.id = t.artist_id WHERE t.id = $1`,
     [trackId],
   );

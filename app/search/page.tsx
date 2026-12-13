@@ -414,20 +414,12 @@ function SearchView() {
             </section>
           )}
 
-          {/* Moods single-row pill strip */}
-          <section>
+          {/* Moods pill strip */}
+          <section style={{ minWidth: 0 }}>
             <h2 className="title-3" style={{ marginBottom: 12 }}>
               {t.moods}
             </h2>
-            <div
-              style={{
-                display: "flex",
-                gap: 8,
-                overflowX: "auto",
-                paddingBottom: 4,
-                scrollbarWidth: "none",
-              }}
-            >
+            <div className="mood-strip">
               {MOODS.map((m) => (
                 <button
                   key={m}
@@ -444,44 +436,30 @@ function SearchView() {
           </section>
 
           {/* Browse by Genre vibrant tile grid (all 14 GENRES) */}
-          <section>
+          <section style={{ minWidth: 0 }}>
             <h2 className="title-2" style={{ marginBottom: 14 }}>
               {t.browseGenres}
             </h2>
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fill, minmax(154px, 1fr))",
-                gap: 12,
-              }}
-            >
+            <div className="genre-tiles">
               {GENRES.map((g, idx) => {
                 const [a, b, c] = PALETTES[idx % PALETTES.length]!;
                 return (
                   <button
                     key={g}
                     type="button"
+                    className="genre-tile"
                     onClick={() => setGenre(g)}
                     style={{
-                      position: "relative",
-                      overflow: "hidden",
-                      minHeight: 88,
-                      padding: "16px 16px 14px",
-                      borderRadius: 18,
-                      textAlign: "left",
-                      display: "flex",
-                      alignItems: "flex-end",
+                      minWidth: 0,
                       background: `radial-gradient(120% 100% at 90% 10%, ${a} 0%, transparent 64%),
                         radial-gradient(95% 95% at 10% 95%, ${b} 0%, transparent 68%),
                         linear-gradient(145deg, ${c}, #09090b)`,
-                      boxShadow: "inset 0 0 0 0.5px rgba(255,255,255,0.16)",
-                      transition: "transform 0.18s var(--spring)",
                     }}
                   >
                     <span
                       style={{
                         fontFamily: "var(--font-display)",
-                        fontSize: 18,
+                        fontSize: 17,
                         fontWeight: 700,
                         letterSpacing: "-0.02em",
                         color: "#fff",
@@ -541,7 +519,7 @@ function SearchView() {
 
           {/* Mood quick toggle strip when browsing by genre */}
           {genre && !q.trim() && (
-            <div style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 2, scrollbarWidth: "none" }}>
+            <div className="mood-strip">
               {MOODS.map((m) => (
                 <button
                   key={m}
@@ -695,15 +673,9 @@ function SearchView() {
 
               {/* Artists section */}
               {showArtists && data && (
-                <section>
+                <section style={{ minWidth: 0 }}>
                   <h2 className="title-2 sec-title">{t.artists}</h2>
-                  <div
-                    style={{
-                      display: "grid",
-                      gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))",
-                      gap: 10,
-                    }}
-                  >
+                  <div className="artist-cards-row">
                     {data.artists.map((a) => {
                       const isFollowing = followingSet.has(a.id);
                       return (

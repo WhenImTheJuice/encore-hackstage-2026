@@ -1389,6 +1389,7 @@ textarea.field {
 }
 @media (min-width: 900px) {
   .toasts {
+    top: 18px;
     left: calc(50% + var(--sidebar, 260px) / 2);
     max-width: calc(100vw - var(--sidebar, 260px) - 32px);
   }

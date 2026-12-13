@@ -514,7 +514,7 @@ export function SectionEditor({ detail, onChange }: { detail: TrackDetail; onCha
 
   return (
     <section className="section">
-      <div className="card section-editor" style={{ padding: 20, display: "grid", gap: 14 }}>
+      <div className="card section-editor" style={{ padding: 20, display: "grid", gap: 14, minWidth: 0, maxWidth: "100%", overflowX: "clip" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
           <div>
             <h3 className="title-3">{t.title}</h3>
@@ -707,7 +707,7 @@ export function SectionEditor({ detail, onChange }: { detail: TrackDetail; onCha
             {`${fmtTime(safeStart, lang)} – ${fmtTime(safeEnd, lang)} · ${fmtDur(segLen, lang)}`}
           </div>
 
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+          <div className="se-nudges">
             <div
               style={{
                 display: "flex",
